@@ -1,0 +1,26 @@
+{
+  "name": "Wimoor ERP (Codespaces 展示)",
+  "image": "mcr.microsoft.com/devcontainers/java:11-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {
+      "moby": true,
+      "dockerDashComposeVersion": "v2"
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "20"
+    }
+  },
+  "forwardPorts": [8080, 8099, 8102],
+  "portsAttributes": {
+    "8080": { "label": "Wimoor ERP 前端", "onAutoForward": "notify" },
+    "8099": { "label": "网关直连", "onAutoForward": "silent" },
+    "8102": { "label": "AI 服务", "onAutoForward": "silent" }
+  },
+  "postCreateCommand": "bash .devcontainer/bootstrap.sh",
+  "remoteUser": "root",
+  "customizations": {
+    "vscode": {
+      "extensions": ["vscjava.vscode-java-pack"]
+    }
+  }
+}
