@@ -83,3 +83,7 @@ standalone-start.*.log
 # Wimoor P0 前端构建产物（由 deploy.sh 生成）
 deploy/wimoor-p0/html/
 wimoor/wimoor-ui/dist/
+
+# Cloudflare Tunnel 二进制与 token（本地敏感文件，不入库）
+deploy/wimoor-p0/cloudflared
+deploy/wimoor-p0/.cf-token
