@@ -54,9 +54,18 @@
 
 **未移植**：Lili MCP 工具注册/OAuth/设备配对、选品研究 engine 的 transport/证据链、AI 对话编排与积分计量、Skill 运行器/报告导出——这些依赖 LLM HTTP 运行时、Prisma、Node fs/crypto，需按 Java 生态重写（预计 74 文件、5815 行的主体工作量）。
 
-### P4 报表补齐 —— ⬜ 未开始
+### P4 报表补齐 —— 🟡 核心规则已落地，非全量
 
-依赖 P2/P3 的数据层与 AI 模块完成后才能对照补指标。
+把条条 ERP Amazon 广告报表的**纯指标/完整性规则**真实移植为 Java 并通过单元测试（不依赖 LLM/Prisma）：
+
+| 源文件 | Java 落地 | 测试 |
+|---|---|---|
+| `amazon-ads/metrics.ts` | `com.wimoor.ai.report.AdsMetrics`（CTR/CPC/CVR/ACOS/ROAS，缺失分母返回 null 而非 0，BigDecimal 6 位定点） | 3 passed |
+| `amazon-ads/report-completeness.ts` | `com.wimoor.ai.report.ReportCompleteness`（CURRENT_OBSERVED_FACTS 完整性判定，越界校验） | 2 passed |
+
+**未移植**：报表采集/调度/重试/副本同步/发布等 30+ 文件（依赖 Amazon Ads API transport、DB、worker 运行时），需按 Java 生态重写。
+
+**测试合计**：本轮累计 18 个单元测试全部通过（P2 WMS 5 + P3 AI 8 + P4 报表 5），errors=0、failures=0；`wimoor-ai` 与 `wimoor-erp/erp-boot` 全量 `package` 编译通过。
 
 ## 二、为什么 P2–P4 不能"一轮全部做完"
 
@@ -84,5 +93,5 @@ mvn -q -pl wimoor-erp/erp-boot -am test -Djava.version=11 -Dtest=WmsEnhanceRules
 
 1. P2：34 个 Prisma 耦合文件重写为 MyBatis 数据层 + 逐字段对账。
 2. P3：wimoor-ai 的 LLM 运行时、MCP 工具注册、选品 engine、AI 对话编排、Skill runner/导出。
-3. P4：细粒度 Amazon 报表（BuyBox 趋势/退货归因/多周期销量）对照补齐。
+3. P4：报表采集/调度/重试/副本同步运行时（30+ 文件），及细粒度 Amazon 报表（BuyBox 趋势/退货归因/多周期销量）对照补齐。
 4. P5：切流量到 Wimoor、复核 24 个 🟡 隐藏菜单、老系统转只读归档（需新 8GB 机器凭证）。
