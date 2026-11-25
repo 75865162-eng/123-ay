@@ -177,7 +177,7 @@
 
 <script setup name="SubjectBalance">
 import { ref, reactive, onMounted, nextTick } from 'vue'
-import { getCurrentInstance } from '@vue/runtime-core'
+import { getCurrentInstance } from 'vue'
 import {
   querySubjectBalanceTree,
   getBalanceSummary,

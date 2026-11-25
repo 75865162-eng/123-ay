@@ -124,7 +124,7 @@ import Datepicker from '@/components/header/datepicker.vue';
 import Currency from"@/components/header/currency.vue";
 import settlementSkuRptApi from '@/api/amazon/finances/settlementSkuRptApi.js';
 import { useRoute,useRouter } from 'vue-router'
-import financesApi from "@/views/customized/chelsea/api/finances/financesApi.js";
+import financesApi from "@/api/amazon/finances/financesApi.js";
 const editPriceRef = ref();
 const calcDialogRef=ref();
 const refreshDataDialogRef=ref();

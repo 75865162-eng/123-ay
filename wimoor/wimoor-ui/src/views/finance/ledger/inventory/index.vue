@@ -256,7 +256,7 @@
 
 <script setup name="InventoryLedger">
 import { ref, reactive, onMounted } from 'vue'
-import { getCurrentInstance } from '@vue/runtime-core'
+import { getCurrentInstance } from 'vue'
 import { 
   getInventoryLedgerSummary, 
   getInventoryLedgerDetail, 

@@ -226,7 +226,7 @@
 
 <script setup name="PurchaseLedger">
 import { ref, reactive, onMounted } from 'vue'
-import { getCurrentInstance } from '@vue/runtime-core'
+import { getCurrentInstance } from 'vue'
 import { Document, Money, Check, Warning } from '@element-plus/icons-vue'
 import { getPurchaseLedgerList, getPurchaseLedgerStatistics, getPurchaseLedgerAccounts } from '@/api/finance/purchaseLedger'
 import customerApi from '@/api/erp/material/customerApi.js'

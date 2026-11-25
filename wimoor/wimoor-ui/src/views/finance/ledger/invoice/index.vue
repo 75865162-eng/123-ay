@@ -227,7 +227,7 @@
 
 <script setup name="InvoiceLedger">
 import { ref, computed, reactive } from 'vue'
-import { getCurrentInstance } from '@vue/runtime-core'
+import { getCurrentInstance } from 'vue'
 import { getInvoiceList as apiGetInvoiceList, getInvoiceStatistics, exportInvoices, importInvoicesFromJson } from '@/api/finance/invoiceLedger'
 import { listAll } from '@/api/finance/subjects'
 import finStore from '@/hooks/store/useFinanceStore.js'

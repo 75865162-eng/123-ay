@@ -227,7 +227,7 @@
 
 <script setup name="SupplierLedger">
 import { ref, reactive, onMounted } from 'vue'
-import { getCurrentInstance } from '@vue/runtime-core'
+import { getCurrentInstance } from 'vue'
 import { getSupplierLedgerSummary, getSupplierLedgerStatistics, getSupplierReconcileDetail, reconcileSupplier } from '@/api/finance/supplierLedger'
 import { formatFloat } from '@/utils/index.js'
 import Datepicker from '@/components/header/datepicker.vue'
