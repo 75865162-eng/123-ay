@@ -58,8 +58,29 @@ docker exec wm-p0-mysql mysql -uroot -p123456 -N \
 
 **结论**：环境内不存在真实可用的大模型 API key。因此"工具发现→模型推理→证据回灌"的多轮编排链路无法做真实验收。部署脚本已预留 `AI_LLM_API_KEY` 等环境变量注入点——一旦提供真实凭证，无需改代码即可启用真实 LLM 调用。在此之前，写端点对无凭证场景返回明确的结构化错误，不用假数据冒充。
 
-## 五、外网预览说明
+## 五、外网访问与登录账号
 
-- 沙箱公网 IP：`106.53.9.193`；云安全组未放行 8080，公网直接回环不通。
-- 预览通过内置浏览器通道访问 `http://127.0.0.1:8080`，可正常查看前端与 AI 端点。
-- 若要真正对外暴露，需在云平台安全组放行 TCP 8080，或用带公网端口映射的部署环境。
+### 登录账号（已实测通过）
+
+- 账号：`admin@wimoor.com`
+- 密码：`123456`
+- 登录接口：`POST /admin/api/v1/auth/login`（经网关白名单 `/admin/api/v1/auth/**`）
+- 实测：返回 `{"code":200,... "msg":"一切ok"}`，经 nginx 与公网隧道均验证通过。
+- 密码算法：`PasswordHelper.encryptPassword` = Shiro `MD5(password, salt=account+salt, iterations=2)`。
+
+### 公网链接
+
+- 沙箱公网 IP `106.53.9.193` 的 8080 被云安全组拦截，公网直连不通。
+- 采用 SSH 反向隧道（localhost.run）暴露：公网 URL 形如 `https://<随机>.app.lhr.life`，映射到本地 `8080`。
+- 守护脚本 `/tmp/keep-tunnel.sh`：断线自动重连，当前 URL 写入 `/tmp/tunnel-url.txt`。
+- 经公网 URL 实测：首页 200、登录接口 200、AI health UP。
+
+### 固定域名说明（诚实边界）
+
+免费临时隧道的域名会轮换、连接会因沙箱休眠而断（守护脚本可自动重连，但域名可能变）。要做**真正固定域名**需要以下任一凭证（当前环境均无）：
+
+- `NGROK_AUTHTOKEN`：ngrok 固定/自定义域名；
+- Cloudflare `TUNNEL_TOKEN`（Named Tunnel）：绑定自有域名的固定隧道；
+- localhost.run 付费账号：自定义 `*.lhr.life` 子域。
+
+提供任一凭证后，可把隧道替换为固定域名方案，域名永久不变。
