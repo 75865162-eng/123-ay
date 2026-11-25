@@ -36,7 +36,7 @@ step_start() {
       --data-urlencode "dataId=$id" --data-urlencode "group=DEFAULT_GROUP" \
       --data-urlencode "type=yaml" --data-urlencode "content@/tmp/nacos-$id.yaml"
   done
-  echo "== 4/4 启动后端 gateway/admin/erp（JDK11）=="
+  echo "== 4/4 启动后端 gateway/admin/erp + wimoor-ai（JDK11）=="
   export JAVA_HOME=/usr/lib/jvm/java-11-openjdk-amd64
   mkdir -p /tmp/wimoor-p0-logs
   for spec in "gateway:$WM/wimoor-gateway/target/wimoor-gateway.jar" \
@@ -49,6 +49,27 @@ step_start() {
       -jar "$jar" > "/tmp/wimoor-p0-logs/$name.log" 2>&1 &
     echo "$name pid=$!"
   done
+
+  # AI 能力模块：jdbc 生产模式（真实落库 db_ai）。凭证从环境变量注入，缺失时保持诚实边界。
+  AI_JAR=$(find "$WM/wimoor-ai/target" -maxdepth 1 -name 'wimoor-ai-*.jar' ! -name 'original*' | head -1)
+  if [ -n "$AI_JAR" ]; then
+    AI_DS_URL="${AI_DATASOURCE_URL:-jdbc:mysql://127.0.0.1:13306/db_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}"
+    AI_DS_USER="${AI_DATASOURCE_USER:-root}"
+    AI_DS_PASS="${AI_DATASOURCE_PASSWORD:-123456}"
+    nohup "$JAVA_HOME/bin/java" -Xmx384m -XX:+UseSerialGC -jar "$AI_JAR" \
+      --ai.persistence=jdbc \
+      --ai.datasource.url="$AI_DS_URL" \
+      --ai.datasource.username="$AI_DS_USER" \
+      --ai.datasource.password="$AI_DS_PASS" \
+      --ai.llm.apiKey="${AI_LLM_API_KEY:-}" \
+      --ai.llm.baseUrl="${AI_LLM_BASE_URL:-}" \
+      --ai.llm.model="${AI_LLM_MODEL:-}" \
+      --ai.llm.wireApi="${AI_LLM_WIRE_API:-chat_completions}" \
+      > "/tmp/wimoor-p0-logs/ai.log" 2>&1 &
+    echo "ai pid=$! (jdbc 生产模式)"
+  else
+    echo "警告: 未找到 wimoor-ai jar，跳过 AI 服务启动"
+  fi
   echo "等待服务启动（约 30s）..."
   sleep 30
 }
@@ -59,6 +80,10 @@ step_verify() {
   printf '前端 /            -> '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
   printf '鉴权 /admin/api/v1/menus -> '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/admin/api/v1/menus
   printf '网关直连 8099     -> '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8099/
+  printf 'AI health         -> '; curl -s http://127.0.0.1:8080/ai/api/v1/health 2>/dev/null; echo ''
+  printf 'AI skills         -> '; curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/ai/api/v1/skills
+  printf 'AI 真实落库(db_ai) -> '
+  docker exec wm-p0-mysql mysql -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='db_ai'" 2>/dev/null | tr -d '\n'; echo ' 张表'
 }
 
 case "$ACTION" in
