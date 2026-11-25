@@ -427,8 +427,8 @@
 	function saveReport(formData){
 		thirdpartyApi.getQuoteToken().then((res)=>{
 			var dto={};
-			dto.token=res.data.buyertoken;
-			dto.othername=res.data.name;
+			dto.token=res.data?.buyertoken;
+			dto.othername=res.data?.name;
 			var buyerContact=state.orderInfo.baseInfo.buyerContact;
 			dto.buyer={"id":state.orderInfo.baseInfo.buyerID,
 			           "buyerloginid":state.orderInfo.baseInfo.buyerLoginId,

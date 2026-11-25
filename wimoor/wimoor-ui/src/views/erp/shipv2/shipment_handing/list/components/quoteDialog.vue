@@ -173,7 +173,7 @@
 	async function show(rows){
 		state.quoteVisiable=true;
 		thirdpartyApi.getQuoteToken().then((res)=>{
-			state.quoteToken=res.data.buyertoken;
+			state.quoteToken=res.data?.buyertoken;
 		});
 		await getBaseInfo(rows);
 	}

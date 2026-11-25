@@ -48,7 +48,7 @@ import { reactive, toRefs,ref,onMounted } from 'vue';
 const childrenListRef=ref(ChildrenList);
 let router = useRouter();
 let activeName=ref("local");
-const warehouseType=router.currentRoute.value.query.path.indexOf("oversea")>0?"oversea":"self";
+const warehouseType=(router.currentRoute.value.query.path||"").indexOf("oversea")>0?"oversea":"self";
 const handleClick = (id) => {
 		childrenListRef.value.show(id); 
  };

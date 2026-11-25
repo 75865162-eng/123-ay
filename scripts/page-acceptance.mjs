@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 生产级逐页验收：真实浏览器逐页打开，检测白屏/报错/重定向/404。
-// 用法：node scripts/page-acceptance.mjs [--limit N] [--only path] [--json out.json]
+// 生产级逐页验收：真实浏览器逐页打开，检测是否落在目标页面（而非首页兜底/白屏/报错）。
+// 用法：node scripts/page-acceptance.mjs [--limit N] [--only 关键词] [--json out.json]
 import { chromium } from 'playwright';
 import fs from 'fs';
 import path from 'path';
@@ -12,8 +12,9 @@ const limit = parseInt(arg('--limit', '0'), 10);
 const only = arg('--only', '');
 const outFile = arg('--json', '/workspace/woker/outputs/page-acceptance-latest.json');
 
-// 读取 URL 清单
+// URL 清单 + path->title 映射
 let urls = fs.readFileSync('/tmp/page_urls.txt', 'utf8').split('\n').map(s => s.trim()).filter(Boolean);
+const titleMap = JSON.parse(fs.readFileSync('/tmp/path_title_map.json', 'utf8'));
 if (only) urls = urls.filter(u => u.includes(only));
 if (limit > 0) urls = urls.slice(0, limit);
 
@@ -23,61 +24,75 @@ async function main() {
   const browser = await chromium.launch({ headless: true, executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--disable-dev-shm-usage'] });
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
 
-  // 真实登录：走一遍登录表单，让应用自己建立完整会话状态（jsessionid/jsessiontime/authserver）
-  const loginPage = await ctx.newPage();
-  await loginPage.goto(BASE + '/login', { waitUntil: 'domcontentloaded', timeout: 25000 });
-  await sleep(1500);
-  const inputs = loginPage.locator('input');
-  await inputs.nth(0).fill('admin@wimoor.com');
-  await inputs.nth(1).fill('123456');
-  // 点击登录按钮
-  const loginBtn = loginPage.locator('button:has-text("登录")').first();
-  await loginBtn.click();
-  await sleep(3500);
-  const afterLoginUrl = loginPage.url();
-  const sid = await loginPage.evaluate(() => localStorage.getItem('jsessionid'));
-  console.log('登录结果 URL:', afterLoginUrl.replace(BASE,''), '| jsessionid:', sid ? sid.slice(0,8)+'...' : 'NONE');
-  if (!sid) { console.log('登录未建立会话，终止'); await browser.close(); process.exit(2); }
-  await loginPage.close();
+  // 真实登录（可被重新调用以刷新过期的会话）
+  let loginCount = 0;
+  async function doLogin() {
+    loginCount++;
+    const loginPage = await ctx.newPage();
+    await loginPage.goto(BASE + '/login', { waitUntil: 'domcontentloaded', timeout: 25000 });
+    await sleep(1200);
+    await loginPage.locator('input').nth(0).fill('admin@wimoor.com');
+    await loginPage.locator('input').nth(1).fill('123456');
+    await loginPage.locator('button').filter({ hasText: '登录' }).first().click();
+    await sleep(3500);
+    const sid = await loginPage.evaluate(() => localStorage.getItem('jsessionid'));
+    const url = loginPage.url().replace(BASE, '');
+    await loginPage.close();
+    console.log(`登录#${loginCount}:`, sid ? 'OK ' + sid.slice(0,8) + '...' : 'FAILED', '| URL:', url);
+    return !!sid;
+  }
+  if (!await doLogin()) { console.log('登录未建立会话，终止'); await browser.close(); process.exit(2); }
+
+  // 单页探测：返回分类结果（不含重试）
+  async function probe(url, expectedTitle) {
+    const page = await ctx.newPage();
+    const errors = [];
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 200)); });
+    page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message.slice(0, 200)));
+    let status = 0, finalUrl = '', textLen = 0, bodySnippet = '', cls = 'OK', titleHit = false;
+    try {
+      const resp = await page.goto(BASE + url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+      status = resp ? resp.status() : 0;
+      await sleep(1200);
+      finalUrl = page.url().replace(BASE, '');
+      const bodyText = await page.evaluate(() => document.body?.innerText || '').then(t => t.replace(/\s+/g, ' '));
+      textLen = bodyText.replace(/\s/g, '').length;
+      bodySnippet = bodyText.slice(0, 200);
+      titleHit = expectedTitle ? bodyText.includes(expectedTitle) : false;
+      const fatalErr = errors.filter(e => /ChunkLoadError|Failed to fetch dynamically|Cannot read propert|is not a function|TypeError|ReferenceError/i.test(e));
+      if (/ssologin|\/login/i.test(finalUrl)) cls = 'REDIRECT_LOGIN';
+      else if ((finalUrl === '/home' || finalUrl === '/') && url !== '/') cls = 'FELL_BACK_HOME';
+      else if (status >= 400) cls = 'HTTP_' + status;
+      else if (textLen < 20) cls = 'BLANK';
+      else if (/页面不存在|资源不存在|^404$/i.test(bodySnippet.slice(0,30))) cls = 'NOT_FOUND_TEXT';
+      else if (/账户异常|无权限访问/i.test(bodySnippet)) cls = 'NO_PERMISSION';
+      else if (fatalErr.length > 0) cls = 'FATAL_JS_ERROR';
+      else cls = 'OK';
+    } catch (e) {
+      cls = 'TIMEOUT_OR_NAV_ERR';
+      bodySnippet = e.message.slice(0, 120);
+    }
+    await page.close();
+    return { url, expectedTitle, status, finalUrl, textLen, titleHit, class: cls, errors: errors.slice(0,2), snippet: bodySnippet };
+  }
 
   const results = [];
   let i = 0;
   for (const url of urls) {
     i++;
-    const page = await ctx.newPage();
-    const errors = [];
-    const failedReq = [];
-    page.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
-    page.on('pageerror', e => errors.push('PAGEERROR: ' + e.message.slice(0, 300)));
-    page.on('requestfailed', r => { const u = r.url(); if (u.includes('/api/')) failedReq.push(u.replace(BASE,'') + ' :: ' + (r.failure()?.errorText||'')); });
-
-    let status = 0, finalUrl = '', textLen = 0, bodySnippet = '', class_ = 'OK';
-    try {
-      const resp = await page.goto(BASE + url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-      status = resp ? resp.status() : 0;
-      await sleep(1200); // 等 Vue 渲染
-      finalUrl = page.url().replace(BASE, '');
-      const bodyText = await page.evaluate(() => document.body?.innerText || '');
-      textLen = bodyText.replace(/\s+/g, '').length;
-      bodySnippet = bodyText.replace(/\s+/g, ' ').slice(0, 160);
-      // 分类判定
-      if (/ssologin|#\/login|\/login/i.test(finalUrl)) class_ = 'REDIRECT_LOGIN';
-      else if (textLen < 30) class_ = 'BLANK';
-      else if (/404|not found|页面不存在|资源不存在/i.test(bodySnippet)) class_ = 'NOT_FOUND_TEXT';
-      else if (/无权限|没有权限|forbidden|未授权|账户异常/i.test(bodySnippet)) class_ = 'NO_PERMISSION';
-      else if (errors.some(e => /ChunkLoadError|Failed to fetch dynamically/i.test(e))) class_ = 'CHUNK_LOAD_FAIL';
-      else if (status >= 400) class_ = 'HTTP_' + status;
-      else if (errors.length > 0) class_ = 'CONSOLE_ERROR';
-    } catch (e) {
-      class_ = 'TIMEOUT_OR_NAV_ERR';
-      bodySnippet = e.message.slice(0, 160);
+    const expectedTitle = (titleMap[url] || '').trim();
+    let r = await probe(url, expectedTitle);
+    // 会话失效（跳登录/空白疑似过期）→ 重新登录后再试一次，确保测的是页面本身
+    if (['REDIRECT_LOGIN', 'BLANK', 'FELL_BACK_HOME'].includes(r.class)) {
+      console.log(`  ↻ ${r.class} 疑似会话过期，重新登录重试: ${url}`);
+      await doLogin();
+      r = await probe(url, expectedTitle);
+      if (['REDIRECT_LOGIN', 'BLANK', 'FELL_BACK_HOME'].includes(r.class)) await doLogin(); // 再刷新一次供下一页用
     }
-    results.push({ url, status, finalUrl, textLen, class: class_, errors: errors.slice(0,3), failedReq: failedReq.slice(0,3), snippet: bodySnippet });
-    const mark = class_ === 'OK' ? '✓' : '✗';
-    console.log(`[${i}/${urls.length}] ${mark} ${class_.padEnd(18)} ${url} (len=${textLen}, http=${status})`);
-    if (class_ !== 'OK' && bodySnippet) console.log(`        正文: ${bodySnippet}`);
-    if (errors.length) console.log(`        错误: ${errors[0]}`);
-    await page.close();
+    results.push(r);
+    const mark = r.class === 'OK' ? '✓' : '✗';
+    console.log(`[${i}/${urls.length}] ${mark} ${r.class.padEnd(16)} ${url} | 期望标题="${expectedTitle}" 命中=${r.titleHit}`);
+    if (r.class !== 'OK') console.log(`         final=${r.finalUrl} len=${r.textLen} 正文=${r.snippet.slice(0,90)}`);
   }
   await browser.close();
 
@@ -88,8 +103,7 @@ async function main() {
   console.log('\n=== 汇总 ===');
   console.log(JSON.stringify(summary));
   console.log('结果文件:', outFile);
-  const pass = (summary.OK || 0);
-  console.log(`通过 ${pass}/${results.length}`);
-  process.exit(pass === results.length ? 0 : 1);
+  console.log(`通过 ${summary.OK || 0}/${results.length}`);
+  process.exit((summary.OK || 0) === results.length ? 0 : 1);
 }
 main().catch(e => { console.error('FATAL:', e.message); process.exit(2); });

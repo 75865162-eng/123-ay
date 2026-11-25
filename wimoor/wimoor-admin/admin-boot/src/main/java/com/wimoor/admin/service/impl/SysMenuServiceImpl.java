@@ -62,6 +62,14 @@ public class SysMenuServiceImpl extends ServiceImpl<SysMenuMapper, SysMenu> impl
     private final ISysUserRoleService iSysUserRoleService;
     private final IManagerLimitService iManagerLimitService;
     private final ISysRoleMenuService iSysRoleMenuService;
+
+    /**
+     * 系统管理员可见菜单范围：
+     * - all  ：超级管理员查看全部菜单（生产/验收默认）
+     * - 1010 ：仅查看系统管理子系统（原行为，可用配置回退）
+     */
+    @org.springframework.beans.factory.annotation.Value("${wimoor.admin-scope:all}")
+    private String adminScope;
     /**
      * 菜单表格（Table）层级列表
      *
@@ -192,7 +200,10 @@ public class SysMenuServiceImpl extends ServiceImpl<SysMenuMapper, SysMenu> impl
         boolean ismanager=user.getUsertype().equals(UserType.manager.getCode());
         if(isadmin) {
         	menuList = this.baseMapper.listRouteAll();
-        	menuList = filterMenuBySystemId(menuList, "1010");
+        	// 超级管理员默认看全部菜单；配置 admin-scope=1010 时回退到仅系统管理子系统
+        	if (!"all".equalsIgnoreCase(adminScope) && adminScope != null && !adminScope.trim().isEmpty()) {
+        		menuList = filterMenuBySystemId(menuList, adminScope);
+        	}
         }else if(ismanager){
         	menuList = this.baseMapper.listRoute(user.getId());
         }else {

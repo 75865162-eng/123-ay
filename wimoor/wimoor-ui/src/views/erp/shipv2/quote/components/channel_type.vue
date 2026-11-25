@@ -163,11 +163,11 @@ import {Search,ArrowDown,Link} from '@element-plus/icons-vue'
 	 
 	 
 	  function show(data){
-			state.token=data.buyertoken;
-			state.tokenname=data.name;
-			state.edittoken=data.buyertoken;
-			state.editname=data.name;
-			state.isowner=data.isowner;
+			state.token=data?.buyertoken;
+			state.tokenname=data?.name;
+			state.edittoken=data?.buyertoken;
+			state.editname=data?.name;
+			state.isowner=data?.isowner;
 			handleQuery();
 	}
  defineExpose({show});

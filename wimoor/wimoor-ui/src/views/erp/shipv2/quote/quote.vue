@@ -727,8 +727,8 @@
 	 
 	  function loadToken(){
 		  thirdpartyApi.getQuoteToken().then((res)=>{
-			state.queryParam.token=res.data.buyertoken;
-			state.isowner=res.data.isowner;
+			state.queryParam.token=res.data?.buyertoken;
+			state.isowner=res.data?.isowner;
 			if(state.queryParam.token){
 				handleQuery();
 			}else{

@@ -236,11 +236,11 @@
 	}
 	  function loadToken(){
 		  thirdpartyApi.getQuoteToken().then((res)=>{
-			state.token=res.data.buyertoken;
-			state.tokenname=res.data.name;
-			state.edittoken=res.data.buyertoken;
-			state.editname=res.data.name;
-			state.isowner=res.data.isowner;
+			state.token=res.data?.buyertoken;
+			state.tokenname=res.data?.name;
+			state.edittoken=res.data?.buyertoken;
+			state.editname=res.data?.name;
+			state.isowner=res.data?.isowner;
 			if(state.token){
 			  loadBuyer();
 			  loadSupplier();
