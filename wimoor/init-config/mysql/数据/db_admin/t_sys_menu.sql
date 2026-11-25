@@ -262,7 +262,11 @@ INSERT INTO `t_sys_menu` (`id`, `name`, `parent_id`, `apppath`, `path`, `compone
 	(1012202, '台账', 1012188, NULL, '', NULL, 'Document', '', 4, 1, '', NULL, NULL, '2026-07-10 10:00:00', '2026-07-10 10:00:00', NULL),
 	(1012203, '字段配置', 22, NULL, '/sys/fields', 'sys/fields/index', 'Setting', '', 90, 1, '', b'1', NULL, '2026-07-09 16:00:00', '2026-07-09 16:00:00', NULL),
 	(1012204, '进销存配置', 214, NULL, '/fin/config/erp', 'finance/config/index', '', '', 4, 1, '', NULL, NULL, '2026-07-10 10:00:00', '2026-07-10 10:00:00', NULL),
-	(1012205, '交易报告', 4, NULL, '/amazon/payment/transaction', 'amazon/payment/transaction/index', NULL, '', 510, 1, '', b'1', NULL, NULL, NULL, NULL);
+	(1012205, '交易报告', 4, NULL, '/amazon/payment/transaction', 'amazon/payment/transaction/index', NULL, '', 510, 1, '', b'1', NULL, NULL, NULL, NULL),
+	(1012206, 'AI技能中心', 1012171, NULL, '/sys/ai/skills', 'sys/ai/skills/index', 'Tools', '', 12, 1, '', b'1', NULL, '2026-11-25 22:00:00', '2026-11-25 22:00:00', NULL),
+	(1012207, '选品研究', 1012171, NULL, '/sys/ai/research', 'sys/ai/research/index', 'Search', '', 13, 1, '', b'1', NULL, '2026-11-25 22:00:00', '2026-11-25 22:00:00', NULL),
+	(1012208, 'AI运行历史', 1012171, NULL, '/sys/ai/history', 'sys/ai/history/index', 'Clock', '', 14, 1, '', b'1', NULL, '2026-11-25 22:00:00', '2026-11-25 22:00:00', NULL),
+	(1012209, '销量统计', 1012171, NULL, '/sys/ai/sellfox', 'sys/ai/sellfox/index', 'TrendCharts', '', 15, 1, '', b'1', NULL, '2026-11-25 22:00:00', '2026-11-25 22:00:00', NULL);
 
 /*!40103 SET TIME_ZONE=IFNULL(@OLD_TIME_ZONE, 'system') */;
 /*!40101 SET SQL_MODE=IFNULL(@OLD_SQL_MODE, '') */;

@@ -11,7 +11,7 @@
     <artifactId>wimoor-ai</artifactId>
     <name>wimoor-ai</name>
     <packaging>jar</packaging>
-    <description>AI/Skill/选品研究能力模块（条条 ERP 迁移）。核心规则为纯 Java 逻辑，无 LLM SDK 依赖，保持低内存。</description>
+    <description>AI/Skill/选品研究能力模块（条条 ERP 迁移）。核心规则为纯 Java 逻辑；真实持久化通过 ai.persistence=jdbc 可选启用，默认内存态保持低内存。</description>
     <properties>
         <java.version>11</java.version>
     </properties>
@@ -20,6 +20,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- 真实持久化：仅在 ai.persistence=jdbc 时由 JdbcAutoConfiguration 装配；默认不连库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>mysql</groupId>
+            <artifactId>mysql-connector-java</artifactId>
+            <scope>runtime</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

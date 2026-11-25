@@ -77,6 +77,7 @@ export default defineConfig(({ mode, command }) => {
 				'/temu/api': serverurl,
 				'/mdata/api': serverurl,
 				'/finance/api': serverurl,
+				'/ai/api': 'http://localhost:8102',
 				'/plantool/api':serverurl,
 				'/code/gen': serverurl,
 			}

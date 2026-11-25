@@ -59,7 +59,7 @@ public final class Billing {
         private final boolean charged;
         private final boolean blocked;
         private boolean released;
-        LedgerEntry(String requestKey, String provider, BigDecimal points, boolean charged, boolean blocked) {
+        public LedgerEntry(String requestKey, String provider, BigDecimal points, boolean charged, boolean blocked) {
             this.requestKey = requestKey; this.provider = provider; this.points = points;
             this.charged = charged; this.blocked = blocked;
         }
@@ -69,7 +69,7 @@ public final class Billing {
         public boolean isCharged() { return charged; }
         public boolean isBlocked() { return blocked; }
         public boolean isReleased() { return released; }
-        void setReleased(boolean released) { this.released = released; }
+        public void setReleased(boolean released) { this.released = released; }
     }
 
     /** 积分账本边界：由系统既有积分层实现；内存实现用于离线/测试。 */
