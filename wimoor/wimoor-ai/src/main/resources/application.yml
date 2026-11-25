@@ -1,0 +1,11 @@
+server:
+  port: 8102
+
+spring:
+  application:
+    name: wimoor-ai
+  main:
+    web-application-type: servlet
+
+# wimoor-ai 是纯内存/只读分析模块：不连 Nacos/MySQL/Redis，保持低内存启动。
+# 若后续接入真实 LLM/DB 运行时，再在此处启用对应自动配置。
