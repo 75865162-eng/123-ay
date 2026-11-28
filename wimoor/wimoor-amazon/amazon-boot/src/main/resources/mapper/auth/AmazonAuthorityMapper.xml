@@ -85,6 +85,10 @@
 		left join t_amazonseller_market b on a.sellerid=b.sellerid
 		where a.groupid=#{groupid,jdbcType=CHAR} 
 			and b.marketplace_id=#{marketplaceid,jdbcType=CHAR}
+			and a.disable=0
+			and b.disable=0
+		order by a.id desc
+		limit 1
 	</select>
 	
 	<select id="selectByMarket" resultMap="BaseResultMap" parameterType="java.lang.String">

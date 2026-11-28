@@ -125,10 +125,12 @@ public class OrdersManagerController{
 			String pointname=condition.getPointname();
 			Map<String, Marketplace> mamap = marketplaceService.findMapByPoint();
 			Marketplace market = mamap.get(pointname);
-			condition.setMarketplaceid(market.getMarketplaceid());
 			if(market!=null) {
+				condition.setMarketplaceid(market.getMarketplaceid());
 				AmazonAuthority auth = amazonAuthorityService.selectByGroupAndMarket(condition.getGroupid(), market.getMarketplaceid());
-				condition.setAmazonAuthId(auth.getId());
+				if(auth!=null) {
+					condition.setAmazonAuthId(auth.getId());
+				}
 			}
 		}else {
 			condition.setPointname(null);
