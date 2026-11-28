@@ -1,20 +1,57 @@
+import axios from 'axios'
 import request from "@/utils/request.js";
+import { getToken } from "@/utils/auth";
 
 /**
- * wimoor-ai 能力模块 API（对接 /ai/api/v1/*，服务端口 8102，经 nginx/vite 代理）。
- * 只读端点无需租户参数；写端点需 org/workspace/user（生产由网关注入鉴权）。
+ * wimoor-ai 能力模块 API（对接 /ai/api/v1/*，服务端口 8110，经 nginx 代理）。
+ *
+ * 只读端点：wimoor-ai 后端是独立契约，直接返回裸数据（Map/List），不带 Wimoor 统一的
+ * {code, data} 包装。因此只读端点使用独立 axios 实例，只做两件事：
+ *   1) 带上 jsessionid 请求头（与全局 request.js 一致）；
+ *   2) 直接返回 response.data，不套用 request.js 的 code==200 校验（否则会把裸数据
+ *      误判为失败，页面报「加载失败：[object Object]」）。
  */
+const aiRequest = axios.create({
+  baseURL: '',
+  timeout: 60000,
+  headers: { 'Content-Type': 'application/json;charset=utf-8' },
+  transformResponse: [(data) => {
+    if (typeof data !== 'string' || data.trim() === '') return {}
+    try { return JSON.parse(data) } catch { return data }
+  }]
+})
+
+aiRequest.interceptors.request.use((config) => {
+  const jsessionid = getToken()
+  if (jsessionid) config.headers['jsessionid'] = jsessionid
+  return config
+})
+
+aiRequest.interceptors.response.use(
+  (response) => response.data,
+  (error) => {
+    const status = error?.response?.status
+    const msg = error?.response?.data?.msg || error?.message || '请求失败'
+    return Promise.reject(new Error(status ? `${status}: ${msg}` : msg))
+  }
+)
+
 export const aiApi = {
   // 只读：健康检查 / 技能目录 / 工具 / 工作流 / 数据源 / 指标
-  health: () => request.get('/ai/api/v1/health'),
-  skills: (category) => request.get('/ai/api/v1/skills', { params: category ? { category } : {} }),
-  tools: () => request.get('/ai/api/v1/tools'),
-  workflows: () => request.get('/ai/api/v1/workflows'),
-  dataSources: () => request.get('/ai/api/v1/data-sources'),
-  adsMetrics: (params) => request.get('/ai/api/v1/ads/metrics', { params }),
-  manifest: (slug) => request.get(`/ai/api/v1/skills/${slug}/manifest`),
+  health: () => aiRequest.get('/ai/api/v1/health'),
+  skills: (category) => aiRequest.get('/ai/api/v1/skills', { params: category ? { category } : {} }),
+  tools: () => aiRequest.get('/ai/api/v1/tools'),
+  workflows: () => aiRequest.get('/ai/api/v1/workflows'),
+  dataSources: () => aiRequest.get('/ai/api/v1/data-sources'),
+  adsMetrics: (params) => aiRequest.get('/ai/api/v1/ads/metrics', { params }),
+  manifest: (slug) => aiRequest.get(`/ai/api/v1/skills/${slug}/manifest`),
 
-  // 写端点：对话
+  // Lili MCP 连接设置（连接地址 / Codex 配置 / 配对授权引导）
+  liliConnection: () => aiRequest.get('/ai/api/v1/mcp/lili/connection'),
+  // Amazon MCP 设置（只读概览：端点 / 工具目录 / 说明）
+  amazonMcpOverview: () => aiRequest.get('/ai/api/v1/mcp/amazon/overview'),
+
+  // 写端点：对话（这些走全局 request，遵循 {code,data} 契约）
   listConversations: (scope) => request.get('/ai/api/v1/conversations', { params: scope }),
   createConversation: (scope, title) => request.post('/ai/api/v1/conversations', { title }, { params: scope }),
   getConversation: (scope, id) => request.get(`/ai/api/v1/conversations/${id}`, { params: scope }),
