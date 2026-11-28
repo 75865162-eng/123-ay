@@ -119,13 +119,13 @@
 
     <!-- 右下角登录入口（悬浮按钮，点击展开） -->
     <div class="mc-login-dock">
-      <button class="mc-login-fab" type="button" @click="showLogin = true" aria-label="Login">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <button class="mc-login-fab" type="button" @click="showLogin = true" aria-label="Internal Login">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
           <polyline points="10 17 15 12 10 7" />
           <line x1="15" y1="12" x2="3" y2="12" />
         </svg>
-        <span>Login</span>
+        <span>Internal Login</span>
       </button>
     </div>
 
@@ -408,13 +408,13 @@ import { ElMessage } from "element-plus";
   .mc-footer-brand{display:flex;align-items:center;gap:14px;color:var(--mc-muted);font-size:13px;}
   .mc-footer-links a{color:var(--mc-muted);font-size:13px;text-decoration:none;}
   .mc-footer-links a:hover{color:var(--mc-ocean);}
-  .mc-login-dock{position:fixed;right:24px;bottom:24px;z-index:30;}
+  .mc-login-dock{position:fixed;right:20px;bottom:20px;z-index:30;}
   .mc-login-fab{
-    display:flex;align-items:center;gap:8px;background:var(--mc-ocean);color:#fff;border:none;
-    border-radius:999px;padding:12px 20px;font-size:14px;font-weight:600;cursor:pointer;
-    box-shadow:0 8px 24px rgba(15,77,99,.28);transition:transform .2s,background .2s;
+    display:flex;align-items:center;gap:6px;background:rgba(120,124,130,.10);color:#90969e;border:1px solid rgba(120,124,130,.22);
+    border-radius:999px;padding:8px 14px;font-size:12px;font-weight:400;cursor:pointer;
+    box-shadow:none;transition:background .2s,color .2s;opacity:.85;
   }
-  .mc-login-fab:hover{background:#0c3d4f;transform:translateY(-2px);}
+  .mc-login-fab:hover{background:rgba(120,124,130,.18);color:#6f757d;opacity:1;}
   .mc-login-form{padding:8px 4px 0;}
   .font-extraSmall{font-size:12px;}
   .m-t-8{margin-top:8px;}
