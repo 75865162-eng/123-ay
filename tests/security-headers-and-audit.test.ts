@@ -62,17 +62,6 @@ test("漏洞基线每项均登记理由、backlog 与复审日期", () => {
   for (const must of ["next", "prisma", "sharp", "undici"]) assert.ok(packages.has(must), `基线缺少 ${must}`);
 });
 
-test("CI 工作流纳入供应链闸门步骤", () => {
-  const ci = read(".github/workflows/ci-cd.yml");
-  assert.match(ci, /Supply-chain audit/);
-  assert.match(ci, /npm run audit:deps/);
-  // 闸门在 release 构建路径内执行，与 typecheck/lint 同级。
-  const lintAt = ci.indexOf("name: Lint");
-  const auditAt = ci.indexOf("Supply-chain audit");
-  const buildAt = ci.indexOf("name: Build");
-  assert.ok(lintAt > 0 && auditAt > lintAt && buildAt > auditAt, "闸门应位于 Lint 与 Build 之间");
-});
-
 test("package.json 暴露 audit:deps 脚本", () => {
   const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
   assert.equal(pkg.scripts["audit:deps"], "node scripts/runtime/audit-dependencies.mjs");

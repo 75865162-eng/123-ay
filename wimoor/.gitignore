@@ -4,6 +4,9 @@
 .vscode/
 target/
 *.jar
+# CI 构建 Java 后端必需的私有 jar（中央仓库无此依赖），必须随仓库分发
+!wimoor-erp/erp-boot/src/main/resources/lib/ocean.client.java.biz.jar
+!wimoor-erp/erp-boot/src/main/resources/lib/aop-sdk-message-0.9.0.jar
 *.war
 *.ear
 *.class
@@ -55,5 +58,7 @@ selenium-debug.log
 *.local
 
 package-lock.json
+# 前端 CI 用 npm ci + cache-dependency-path，必须追踪 wimoor-ui 的锁文件
+!wimoor-ui/package-lock.json
 yarn.lock
 
