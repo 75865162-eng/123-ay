@@ -76,18 +76,7 @@ jobs:
       - name: 编译全部 10 个目标服务
         working-directory: wimoor
         run: |
-          mvn -B -pl \
-            wimoor-gateway,\
-            wimoor-admin/admin-boot,\
-            wimoor-erp/erp-boot,\
-            wimoor-amazon/amazon-boot,\
-            wimoor-amazon-adv/amazon-adv-boot,\
-            wimoor-finance,\
-            wimoor-data,\
-            wimoor-gen,\
-            wimoor-quote/quote-boot,\
-            wimoor-ai \
-            -am -DskipTests -Dmaven.test.skip=true -Djava.version=11 package
+          mvn -B -pl "wimoor-gateway,wimoor-admin/admin-boot,wimoor-erp/erp-boot,wimoor-amazon/amazon-boot,wimoor-amazon-adv/amazon-adv-boot,wimoor-finance,wimoor-data,wimoor-gen,wimoor-quote/quote-boot,wimoor-ai" -am -DskipTests -Dmaven.test.skip=true -Djava.version=11 package
 
       - name: 汇总 jar 产物（显式路径，逐个校验存在）
         run: |
