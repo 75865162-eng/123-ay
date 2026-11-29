@@ -129,26 +129,39 @@
       </button>
     </div>
 
-    <!-- 登录对话框（保留原有登录逻辑） -->
-    <el-dialog v-model="showLogin" title="Account Login" width="400px" class="mc-login-dialog" :append-to-body="true">
-      <el-form class="mc-login-form" ref="form" :model="form" size="normal">
-        <el-form-item>
-          <el-input :prefix-icon="User" v-model="form.account" @keydown.enter="userLogin" :autofocus="true" size="large" placeholder="Account" clearable>
-            <template #prefix>
-              <el-icon class="font-medium el-input__icon"><user /></el-icon>
-            </template>
-          </el-input>
+    <!-- 登录对话框（tiaotiao 卡片视觉，认证逻辑原样保留） -->
+    <el-dialog v-model="showLogin" width="420px" class="mc-login-dialog tt-login-card" :append-to-body="true">
+      <template #header>
+        <div class="tt-login-head">
+          <div class="tt-login-badge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2" />
+              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+            </svg>
+          </div>
+          <div class="tt-login-heading">
+            <span class="tt-login-title">Account Login</span>
+            <span class="tt-login-sub">Internal access</span>
+          </div>
+        </div>
+      </template>
+      <el-form class="mc-login-form tt-login-form" ref="form" :model="form" label-position="top" size="normal">
+        <el-form-item label="Account" class="tt-field">
+          <el-input v-model="form.account" @keydown.enter="userLogin" :autofocus="true" size="large" placeholder="Account" clearable />
         </el-form-item>
-        <el-form-item>
-          <el-input :prefix-icon="Lock" v-model="form.password" @keydown.enter="userLogin" size="large" show-password placeholder="Password">
-            <template #prefix>
-              <el-icon class="font-medium el-input__icon"><lock /></el-icon>
-            </template>
-          </el-input>
+        <el-form-item label="Password" class="tt-field">
+          <el-input v-model="form.password" @keydown.enter="userLogin" size="large" show-password placeholder="Password" />
         </el-form-item>
-        <el-form-item style="text-align: center;">
-          <el-button style="width: 100%; margin-top: 8px;" type="primary" size="large" @click="submitLogin">Login</el-button>
-          <div class="flex-center-between" style="flex:1; margin-top: 8px;">
+        <el-form-item class="tt-actions">
+          <el-button class="tt-submit" type="primary" size="large" @click="submitLogin">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="tt-submit-icon">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+              <polyline points="10 17 15 12 10 7" />
+              <line x1="15" y1="12" x2="3" y2="12" />
+            </svg>
+            Login
+          </el-button>
+          <div class="tt-links">
             <el-button type="info" link @click.stop="bindMFA">MFA Login</el-button>
             <el-button type="info" link @click="goResetPassword">Forgot password</el-button>
           </div>
@@ -434,4 +447,49 @@ import { ElMessage } from "element-plus";
     .mc-gallery{grid-template-columns:1fr 1fr;}
     .mc-gallery img{height:140px;}
   }
+</style>
+
+<!-- 登录卡片视觉：el-dialog 使用 append-to-body，需用全局样式命中弹窗内部 DOM -->
+<style>
+  .tt-login-card.el-dialog{
+    --tt-ocean:#0f4d63;
+    --tt-ink:#14232b;
+    --tt-muted:#5d6b73;
+    --tt-line:#e4e9ec;
+    border-radius:12px;
+    box-shadow:0 18px 50px rgba(20,35,43,.18);
+    overflow:hidden;
+    padding:0;
+  }
+  .tt-login-card .el-dialog__header{padding:24px 24px 0;margin-right:0;}
+  .tt-login-card .el-dialog__headerbtn{top:20px;right:18px;}
+  .tt-login-card .el-dialog__body{padding:16px 24px 24px;}
+  .tt-login-head{display:flex;align-items:center;gap:12px;}
+  .tt-login-badge{
+    width:40px;height:40px;flex:0 0 40px;border-radius:8px;
+    background:var(--tt-ocean);color:#fff;display:flex;align-items:center;justify-content:center;
+  }
+  .tt-login-heading{display:flex;flex-direction:column;gap:2px;}
+  .tt-login-title{font-size:16px;font-weight:600;color:var(--tt-ink);}
+  .tt-login-sub{font-size:12px;color:var(--tt-muted);}
+  .tt-login-form .el-form-item{margin-bottom:16px;}
+  .tt-login-form .el-form-item__label{
+    font-size:13px;font-weight:600;color:var(--tt-ink);line-height:1.4;padding:0 0 6px;
+  }
+  .tt-login-form .el-input__wrapper{
+    border-radius:8px;box-shadow:0 0 0 1px var(--tt-line) inset;padding:2px 12px;
+  }
+  .tt-login-form .el-input__wrapper.is-focus{box-shadow:0 0 0 1px var(--tt-ocean) inset !important;}
+  .tt-login-form .el-input__inner{height:38px;font-size:14px;}
+  .tt-login-form .tt-actions{margin-bottom:0;}
+  .tt-login-form .tt-submit.el-button{
+    width:100%;height:42px;border-radius:8px;background:var(--tt-ocean);border-color:var(--tt-ocean);
+    font-size:14px;font-weight:600;margin-top:4px;
+  }
+  .tt-login-form .tt-submit.el-button:hover,
+  .tt-login-form .tt-submit.el-button:focus{background:#0c3d4f;border-color:#0c3d4f;}
+  .tt-submit-icon{margin-right:6px;vertical-align:-3px;}
+  .tt-login-form .tt-links{display:flex;align-items:center;justify-content:space-between;margin-top:10px;}
+  .tt-login-form .tt-links .el-button{font-size:12px;color:var(--tt-muted);padding:0;}
+  .tt-login-form .tt-links .el-button:hover{color:var(--tt-ocean);}
 </style>
