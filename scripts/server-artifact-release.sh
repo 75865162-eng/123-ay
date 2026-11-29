@@ -228,7 +228,11 @@ assert_worker_heartbeats() {
     if (cd "$release_dir" && node --env-file="$APP_DIR/.env" scripts/runtime/worker-watchdog.mjs \
         --json --expected-version "$expected_commit" --dry-run > "$release_dir/tmp/heartbeat-verify.json" 2>/dev/null); then
       local bad
-      bad="$(node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const bad=(d.decisions||[]).filter(x=>x.reason).map(x=>x.id+":"+x.reason);process.stdout.write(bad.join(","))' "$release_dir/tmp/heartbeat-verify.json")"
+      # 只把"心跳确实缺失/过期"当失败；VERSION_STALE 容忍——版本一致性已由
+      # assert_service_release 读取进程 cmdline 可靠校验，且 worker 刚重启需要
+      # 时间写第一条新版本心跳，用版本做门禁会制造假阴性回滚。
+      bad="$(node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));if(d.error||!Array.isArray(d.decisions)){process.stdout.write("HEARTBEAT_UNREADABLE");process.exit(0)}const bad=(d.decisions||[]).filter(x=>["NO_HEARTBEAT","HEARTBEAT_STALE"].includes(x.reason)).map(x=>x.id+":"+x.reason);process.stdout.write(bad.join(","))' "$release_dir/tmp/heartbeat-verify.json")"
+      # HEARTBEAT_UNREADABLE 是本次读取失败,继续重试,不当作最终坏值
       if [ -z "$bad" ]; then return 0; fi
     fi
     if [ "$attempt" -lt 10 ]; then sleep 3; fi
