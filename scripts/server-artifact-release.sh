@@ -223,10 +223,12 @@ assert_service_release() {
 assert_worker_heartbeats() {
   local expected_commit="$1" attempt
   for ((attempt = 1; attempt <= 10; attempt += 1)); do
-    if (cd "$extract_dir" && node --env-file="$APP_DIR/.env" scripts/runtime/worker-watchdog.mjs \
-        --json --expected-version "$expected_commit" --dry-run > "$extract_dir/tmp/heartbeat-verify.json" 2>/dev/null); then
+    # 注意：调用发生在 mv "$extract_dir" "$release_dir" 之后，必须用正式发布目录，
+    # 不能再用已被移走的 .extracting 目录（否则 cd 失败导致校验假阴性并误触发回滚）。
+    if (cd "$release_dir" && node --env-file="$APP_DIR/.env" scripts/runtime/worker-watchdog.mjs \
+        --json --expected-version "$expected_commit" --dry-run > "$release_dir/tmp/heartbeat-verify.json" 2>/dev/null); then
       local bad
-      bad="$(node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const bad=(d.decisions||[]).filter(x=>x.reason).map(x=>x.id+":"+x.reason);process.stdout.write(bad.join(","))' "$extract_dir/tmp/heartbeat-verify.json")"
+      bad="$(node -e 'const fs=require("fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const bad=(d.decisions||[]).filter(x=>x.reason).map(x=>x.id+":"+x.reason);process.stdout.write(bad.join(","))' "$release_dir/tmp/heartbeat-verify.json")"
       if [ -z "$bad" ]; then return 0; fi
     fi
     if [ "$attempt" -lt 10 ]; then sleep 3; fi
