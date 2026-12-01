@@ -961,6 +961,24 @@ model ProductTextRecord {
   @@index([organizationId, workspaceId, language, updatedAt])
 }
 
+/// Server-authoritative SKU reservations. Allocating a SKU on the client with
+/// nextSku(products) lets two editors opening "new product" at the same time
+/// compute the same number; a single unique slot per SKU plus a transaction
+/// advisory lock makes allocation atomic and collision-free. Reservations are
+/// short-lived: an unsubmitted form's slot expires and becomes reusable.
+model ProductSkuReservation {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  sku            String
+  ownerUserId    String
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+
+  @@unique([organizationId, workspaceId, sku], map: "ProductSkuReservation_scope_sku_key")
+  @@index([organizationId, workspaceId, expiresAt], map: "ProductSkuReservation_scope_expiry_idx")
+}
+
 model ProductProjectionState {
   id                String                  @id @default(cuid())
   productRecordId   String

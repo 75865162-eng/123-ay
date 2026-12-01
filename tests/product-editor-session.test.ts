@@ -79,8 +79,8 @@ function harness() {
     onSaved: (value: Product, isNew: boolean) => saved.push({ product: value, isNew }),
   };
   type Session = {
-    activeProduct: Product | null; importedEditorDraft: Product | null; detailReady: boolean; detailError: string; isEditorOpen: boolean;
-    openProduct: (sku: string) => Promise<void>; openNewProduct: () => void; closeProductEditor: () => void;
+    activeProduct: Product | null; importedEditorDraft: Product | null; detailReady: boolean; detailError: string; isEditorOpen: boolean; reservedNewSku: string;
+    openProduct: (sku: string) => Promise<void>; openNewProduct: () => Promise<void>; closeProductEditor: () => void;
     handleImportFile: (file: File) => Promise<void>; handleSaveProduct: (draft: ProductDraft) => Promise<void>;
   };
   function render() {
@@ -176,6 +176,33 @@ test("工作区切换阻止导入解析结果上传到另一个工作区", async
   assert.equal(h.render().importedEditorDraft, null);
   assert.equal(h.render().isEditorOpen, false);
   assert.equal(h.error, "");
+});
+
+test("新建表单先向服务端原子分配 SKU，用返回的 SKU 打开编辑器", async () => {
+  const h = harness();
+  const pending = h.render().openNewProduct();
+  assert.equal(h.requests.length, 1);
+  assert.match(h.requests[0].url, /\/api\/products\/allocate-sku$/);
+  assert.equal(h.requests[0].init?.method, "POST");
+  const body = JSON.parse(h.requests[0].init?.body as string);
+  assert.equal(body.workspaceId, "a");
+  assert.equal((h.requests[0].init?.headers as Record<string, string>)["x-workspace-id"], "a");
+  // 弹窗在分配返回前不应打开。
+  assert.equal(h.render().isEditorOpen, false);
+  h.requests[0].result.resolve(new Response(JSON.stringify({ sku: "0100", expiresAt: "2026-12-01T00:30:00Z" })));
+  await pending;
+  assert.equal(h.render().isEditorOpen, true);
+  assert.equal(h.render().reservedNewSku, "0100");
+  assert.equal(h.error, "");
+});
+
+test("SKU 分配失败时不打开编辑器，并给出错误提示", async () => {
+  const h = harness();
+  const pending = h.render().openNewProduct();
+  h.requests[0].result.resolve(new Response(JSON.stringify({ error: "分配失败" }), { status: 500 }));
+  await pending;
+  assert.equal(h.render().isEditorOpen, false);
+  assert.match(h.error, /无法新建商品/);
 });
 
 test("保存保留revision并向调用方报告冲突，新商品状态归一化", async () => {

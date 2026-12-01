@@ -9,6 +9,7 @@ import { ProductRecordRevisionConflictError } from "@/lib/products/product-recor
 import { InvalidProductStatusError } from "@/lib/products/status-machine";
 import { ProductManagementError } from "@/lib/products/management-contract";
 import { ProductPurchasePriceValidationError, requireProductPurchasePrice } from "@/lib/products/product-record-index";
+import { releaseSkuReservation } from "@/lib/products/sku-allocation-service";
 import type { WorkspaceScopeInput } from "@/lib/workspace/scope";
 
 export class ProductWritePermissionError extends Error {
@@ -68,6 +69,16 @@ export async function saveProductRequest(input: {
       expectedRevision: requestedRevision,
       existingRecord,
     });
+    // A freshly created product consumes its server-allocated SKU slot. Clearing
+    // the reservation inside the save transaction keeps allocation→persist
+    // atomic and lets the SKU remain allocatable if this save rolls back.
+    if (!existingRecord) {
+      await releaseSkuReservation(tx, {
+        organizationId: user.organizationId,
+        workspaceId: scope.workspaceId,
+        sku: saved.product.sku,
+      });
+    }
     return { productToSave: saved.product, outboxEventId: saved.outboxEventId, projectionEventId: saved.projectionEventId };
   });
 
