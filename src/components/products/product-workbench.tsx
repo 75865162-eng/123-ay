@@ -348,6 +348,8 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
   ));
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [importedEditorDraft, setImportedEditorDraft] = useState<Product | null>(null);
+  const [reservedNewSku, setReservedNewSku] = useState("");
+  const [allocatingSku, setAllocatingSku] = useState(false);
   const [detailReady, setDetailReady] = useState(true);
   const [detailError, setDetailError] = useState("");
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -851,13 +853,35 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
   const summaryValue = (value: number) => (summaryReady ? value.toLocaleString("zh-CN") : "…");
   const mySkuValue = mySkuReady ? mySkuCount.toLocaleString("zh-CN") : "…";
 
-  function openNewProduct() {
-    productDetailRequestSeq.current += 1;
+  async function openNewProduct() {
+    const requestId = ++productDetailRequestSeq.current;
+    const workspaceId = readCurrentWorkspaceId();
+    // Clear stale session synchronously before awaiting allocation so a late
+    // import/save from a previous form cannot leak into the new one.
     setImportedEditorDraft(null);
     setDetailError("");
     setActiveProduct(null);
     setDetailReady(true);
-    setIsEditorOpen(true);
+    setAllocatingSku(true);
+    try {
+      const response = await fetch("/api/products/allocate-sku", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-workspace-id": workspaceId },
+        body: JSON.stringify({ workspaceId }),
+      });
+      const data = await response.json() as { sku?: string; error?: string };
+      if (!response.ok || !data.sku) throw new Error(data.error || "SKU 分配失败");
+      if (requestId !== productDetailRequestSeq.current || workspaceId !== readCurrentWorkspaceId()) return;
+      setReservedNewSku(data.sku);
+      setIsEditorOpen(true);
+    } catch (error) {
+      if (requestId !== productDetailRequestSeq.current) return;
+      const message = error instanceof Error ? error.message : "SKU 分配失败";
+      setDetailError(`无法新建商品：${message}`);
+      setActivityLog((current) => [`新建商品失败：${message}`, ...current].slice(0, 8));
+    } finally {
+      if (requestId === productDetailRequestSeq.current) setAllocatingSku(false);
+    }
   }
 
   function closeProductEditor() {
@@ -898,6 +922,7 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
 
   async function openProduct(sku: string) {
     setImportedEditorDraft(null);
+    setReservedNewSku("");
     const normalizedSku = sku.trim();
     const workspaceId = readCurrentWorkspaceId();
     const fullCacheKey = getProductDetailCacheKeyWithMode(workspaceId, normalizedSku, true);
@@ -1061,6 +1086,7 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
       const importedWithAssets = await uploadEmbeddedProductImages(importedWithOwner);
       setImportedEditorDraft(importedWithAssets);
       setActiveProduct(null);
+      setReservedNewSku("");
       setDetailReady(true);
       setIsEditorOpen(true);
       setActivityLog((current) => [`已导入 ${file.name} 到编辑草稿，请检查后点击保存才正式创建商品`, ...current].slice(0, 8));
@@ -1326,9 +1352,9 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
                 <History className="h-4 w-4" />
                 操作日志
               </Button>
-              <Button size="sm" onClick={openNewProduct} disabled={!canEditProducts} title={!canEditProducts ? "没有商品编辑权限" : undefined}>
+              <Button size="sm" onClick={() => void openNewProduct()} disabled={!canEditProducts || allocatingSku} title={!canEditProducts ? "没有商品编辑权限" : allocatingSku ? "正在分配 SKU..." : undefined}>
                 <PackagePlus className="h-4 w-4" />
-                新增商品
+                {allocatingSku ? "分配 SKU..." : "新增商品"}
               </Button>
               <Button size="sm" onClick={() => setIsTrialEditorOpen(true)} disabled={!canEditProducts} title={!canEditProducts ? "没有商品编辑权限" : undefined}>
                 <PackagePlus className="h-4 w-4" />
@@ -1387,11 +1413,11 @@ function handleSaveTrialProduct(draft: TrialProductDraft) {
 
         {isEditorOpen ? (
             <ProductEditor
-              key={`${readCurrentWorkspaceId()}:${activeProduct?.sku ?? "new"}:${currentUserId}`}
+              key={`${readCurrentWorkspaceId()}:${activeProduct?.sku ?? reservedNewSku ?? "new"}:${currentUserId}`}
               product={activeProduct}
               initialDraft={importedEditorDraft}
               products={products}
-              nextSku={getNextSku(products)}
+              nextSku={reservedNewSku || getNextSku(products)}
               creatorName={creatorName}
               creatorUserId={currentUserId}
               detailReady={detailReady}

@@ -1,6 +1,7 @@
 import { readAmazonProductsForSkus } from "@/lib/operations/amazon-products";
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
+import { releaseSkuReservation } from "@/lib/products/sku-allocation-service";
 import { requireApiPermission } from "@/lib/auth/api-permissions";
 import { roleCanPerformAction, type RolePermissionMap } from "@/lib/accounts/permissions";
 import { isDatabaseUnavailableError } from "@/lib/db/is-database-unavailable-error";
@@ -800,6 +801,16 @@ export async function POST(request: Request) {
         expectedRevision: requestedRevision,
         existingRecord,
       });
+      // A freshly created product consumes its server-allocated SKU slot.
+      // Releasing inside the save transaction keeps allocation -> persist atomic
+      // and leaves the SKU allocatable again if this save rolls back.
+      if (!existingRecord) {
+        await releaseSkuReservation(tx, {
+          organizationId: user.organizationId,
+          workspaceId: scope.workspaceId,
+          sku: saved.product.sku,
+        });
+      }
       return {
         productToSave: saved.product,
         outboxEventId: saved.outboxEventId,

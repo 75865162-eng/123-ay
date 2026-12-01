@@ -1939,3 +1939,18 @@ model SellfoxSalesDayCoverage {
   SellfoxStore SellfoxStore @relation(fields: [storeId], references: [id], onDelete: Restrict)
   @@id([storeId, reportDate])
 }
+
+// Server-authoritative SKU allocation: a short-lived reservation prevents two
+// editors opening "new product" concurrently from receiving the same number.
+model ProductSkuReservation {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  sku            String
+  ownerUserId    String
+  createdAt      DateTime @default(now())
+  expiresAt      DateTime
+
+  @@unique([organizationId, workspaceId, sku])
+  @@index([organizationId, workspaceId, expiresAt])
+}
