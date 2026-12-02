@@ -53,10 +53,33 @@ function getDispatcher() {
   return cachedDispatcher;
 }
 
+/**
+ * togoapi 的 Responses API 校验怪癖：当 text.format=json_object 时，要求 input messages
+ * 中出现 "json" 字样，否则返回 400
+ * "Response input messages must contain the word 'json' ... to use 'text.format' of type 'json_object'"。
+ * 短的 instructions 会被上游当作豁免，但真实对话/技能的长 instructions（数十 KB）会触发该校验。
+ * 这里只在该 provider 的 /responses 且确实使用 json_object、input 缺 "json" 时，追加一句中性的格式提示，
+ * 不改变任何业务语义，也不影响其他 provider。
+ */
+function normalizeJsonFormatBody(url: string, body: BodyInit | undefined): BodyInit | undefined {
+  if (typeof body !== "string" || !url.includes("api.togoapi.com") || !url.includes("/responses")) return body;
+  try {
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    const textFormat = (parsed.text as Record<string, unknown> | undefined)?.format as Record<string, unknown> | undefined;
+    if (textFormat?.type !== "json_object" || typeof parsed.input !== "string") return body;
+    if (/\bjson\b/i.test(parsed.input)) return body;
+    parsed.input = `${parsed.input}\n\n请严格用 JSON 格式输出结果。`;
+    return JSON.stringify(parsed);
+  } catch {
+    return body;
+  }
+}
+
 export async function fetchAiApi(url: string, init: AiFetchInit): Promise<AiFetchResponse> {
   try {
     return await undiciFetch(url, {
       ...init,
+      body: normalizeJsonFormatBody(url, init.body),
       dispatcher: getDispatcher(),
     });
   } catch (error) {
