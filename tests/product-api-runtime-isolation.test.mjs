@@ -106,6 +106,7 @@ function makeWriteService({ transactionFails = false } = {}) {
     "@/lib/products/status-machine": { InvalidProductStatusError },
     "@/lib/products/management-contract": { ProductManagementError },
     "@/lib/products/product-record-index": priceModule,
+    "@/lib/products/sku-allocation-service": { releaseSkuReservation: async (tx, input) => { calls.release = calls.release ?? []; calls.release.push(input); } },
   };
   const service = load("src/app/api/products/product-write-service.ts", modules);
   const input = price => ({ product: { id: "p-1", sku: "sku-1", chineseName: "商品", status: "draft", purchasePrice: price }, user: { id: "user-1", organizationId: "org-1" }, scope: { workspaceId: "ws-1", accountId: "account-1", marketplace: "US" }, canEditProducts: true, canCreateProducts: true });
@@ -135,6 +136,8 @@ test("事务成功后才enqueue两个事件并失效对应scope缓存", async ()
   assert.deepEqual(calls.invalidate, ["org-1:ws-1:"]);
   assert.deepEqual(calls.summaryInvalidate, ["org-1:ws-1:"]);
   assert.equal(JSON.stringify(calls.aggregate[0].scope), JSON.stringify({ workspaceId: "ws-1", accountId: "account-1", marketplace: "US", organizationId: "org-1" }));
+  // 新建商品提交后，服务端分配的 SKU 预留应当在同一个事务内被释放。
+  assert.equal(JSON.stringify(calls.release), JSON.stringify([{ organizationId: "org-1", workspaceId: "ws-1", sku: "sku-1" }]));
 });
 
 test("缺失采购价映射400且事务未启动，0合法", async () => {

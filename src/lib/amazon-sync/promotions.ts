@@ -38,6 +38,25 @@ export function promotionSignature(value: unknown): string {
   const stable = (v: unknown): unknown => Array.isArray(v) ? v.map(stable) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([key, child]) => [key, stable(child)])) : v;
   return createHash("sha256").update(JSON.stringify(stable(value))).digest("hex");
 }
+// The VERIFY stage re-fetches getPromotion and must confirm the promotion did not
+// change mid-flight. However selection.selectionDetails is volatile pagination
+// output: items/issues are a moving page slice and pagination.nextToken is a fresh
+// encrypted token on every call. Signing that container made DETAIL and VERIFY
+// signatures never match, so every promotion stalled in VERIFY and nothing was
+// published. Exclude the whole selectionDetails container before signing, while
+// keeping every business/identity field (including lastUpdatedDate/status and the
+// stable selection type/id/revision) so a genuine mid-flight edit still fails closed.
+export function promotionIdentitySignature(value: unknown): string {
+  const p = promotionObject(value);
+  const selection = promotionObject(p.selection);
+  const identity: Record<string, unknown> = { ...p };
+  if (selection.selectionDetails !== undefined) {
+    const stripped = { ...selection };
+    delete stripped.selectionDetails;
+    identity.selection = stripped;
+  }
+  return promotionSignature(identity);
+}
 export function assertPromotionSummaryMatchesDetail(summary: unknown, detail: unknown): void {
   const a = promotionObject(summary), b = promotionObject(detail);
   const keys = ["promotionId", "marketplaceId", "promotionType", "status", "promotionTitle", "trackingId", "createdDate", "lastUpdatedDate", "schedule"];
@@ -128,12 +147,12 @@ export function advancePromotions(raw: string, current: PromotionsState, marketp
     const p = verifyPromotion(root, id, marketplaceId);
     if (!(promotionStatuses as readonly unknown[]).includes(p.status)) return invalid();
     if (s.stage === "VERIFY") {
-      if (s.signature !== promotionSignature(p)) return invalid("促销在商品分页期间发生修改；保留旧版本，需重新发现。");
+      if (s.signature !== promotionIdentitySignature(p)) return invalid("促销在商品分页期间发生修改；保留旧版本，需重新发现。");
       s.index++; s.selections = []; s.selectionIndex = 0; delete s.signature; delete s.context;
       s.stage = s.index === s.ids.length ? "COMPLETE" : "DETAIL";
       return { state: s, rows };
     }
-    s.signature = promotionSignature(p); s.selections = []; s.selectionIndex = 0;
+    s.signature = promotionIdentitySignature(p); s.selections = []; s.selectionIndex = 0;
     s.context = { ...Object.fromEntries(["status", "promotionType", "trackingId", "schedule", "lastUpdatedDate"].map(key => [key, p[key]])), queryDates: promotionQueryDates(p) };
     for (const revision of ["PUBLISHED", "LATEST"] as const) {
       const detail = revision === "PUBLISHED" ? p : p.latestRevision === undefined || p.latestRevision === null ? null : verifyPromotion(p.latestRevision, id, marketplaceId);

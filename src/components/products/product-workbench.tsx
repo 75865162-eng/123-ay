@@ -65,6 +65,7 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
 
   const {
     activeProduct, importedEditorDraft, detailReady, detailError, isEditorOpen,
+    reservedNewSku, allocatingSku,
     openNewProduct, closeProductEditor, openProduct, prefetchProduct, alignProductDetail,
     handleSaveProduct, handleImportFile, clearAmazonObservations,
   } = useProductEditor({
@@ -134,7 +135,7 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
           <Button variant="secondary" size="sm" onClick={() => importInputRef.current?.click()} disabled={!canEditProducts} title={!canEditProducts ? "没有商品编辑权限" : undefined}><FileUp className="h-4 w-4" />导入数据</Button>
           <Button variant="secondary" size="sm" disabled={!canExportProducts || exportingProducts} title={!canExportProducts ? "没有商品导出权限" : undefined} onClick={() => void handleExportProducts()}><FileDown className="h-4 w-4" />{exportingProducts ? "提交中..." : "导出数据"}</Button>
           <Button variant="secondary" size="sm" onClick={() => setIsActivityLogOpen(true)}><History className="h-4 w-4" />操作日志</Button>
-          <Button size="sm" onClick={openNewProduct} disabled={!canEditProducts} title={!canEditProducts ? "没有商品编辑权限" : undefined}><PackagePlus className="h-4 w-4" />新增商品</Button>
+          <Button size="sm" onClick={() => void openNewProduct()} disabled={!canEditProducts || allocatingSku} title={!canEditProducts ? "没有商品编辑权限" : allocatingSku ? "正在分配 SKU..." : undefined}><PackagePlus className="h-4 w-4" />{allocatingSku ? "分配 SKU..." : "新增商品"}</Button>
           <Button size="sm" onClick={() => setIsTrialEditorOpen(true)} disabled={!canEditProducts} title={!canEditProducts ? "没有商品编辑权限" : undefined}><PackagePlus className="h-4 w-4" />新增试算商品</Button>
         </div>
       </CardHeader>
@@ -146,7 +147,7 @@ export function ProductWorkbench({ initialData }: { initialData?: ProductWorkben
     </Card>
     {isActivityLogOpen ? <ActivityLogModal entries={activityLog} onClose={() => setIsActivityLogOpen(false)} /> : null}
     {versionProduct ? <ProductVersionModal product={versionProduct} onClose={() => setVersionProduct(null)} onRestored={() => { invalidateProductRequestCaches(); productDetailCache.clear(); void reloadProducts(); setActivityLog(current => [`已恢复商品 ${versionProduct.sku} 的历史版本`, ...current].slice(0, 8)); }} /> : null}
-    {isEditorOpen ? <ProductEditor key={`${readCurrentWorkspaceId()}:${activeProduct?.sku ?? "new"}:${currentUserId}`} product={activeProduct} initialDraft={importedEditorDraft} products={products} nextSku={getNextSku(products)} creatorName={creatorName} creatorUserId={currentUserId} detailReady={detailReady} canEdit={canEditProducts} detailError={detailError} onRetryDetail={() => { if (activeProduct) void alignProductDetail(readCurrentWorkspaceId(), activeProduct.sku); }} opsOptions={opsOptions} designerOptions={designerOptions} onClose={closeProductEditor} onSave={handleSaveProduct} /> : null}
+    {isEditorOpen ? <ProductEditor key={`${readCurrentWorkspaceId()}:${activeProduct?.sku ?? reservedNewSku ?? "new"}:${currentUserId}`} product={activeProduct} initialDraft={importedEditorDraft} products={products} nextSku={reservedNewSku || getNextSku(products)} creatorName={creatorName} creatorUserId={currentUserId} detailReady={detailReady} canEdit={canEditProducts} detailError={detailError} onRetryDetail={() => { if (activeProduct) void alignProductDetail(readCurrentWorkspaceId(), activeProduct.sku); }} opsOptions={opsOptions} designerOptions={designerOptions} onClose={closeProductEditor} onSave={handleSaveProduct} /> : null}
     {isTrialEditorOpen ? <TrialProductEditor onClose={() => setIsTrialEditorOpen(false)} onSave={handleSaveTrialProduct} /> : null}
   </div>;
 }

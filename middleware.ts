@@ -116,9 +116,9 @@ export async function middleware(request: NextRequest) {
 
   if (validSession) {
     // Signed-in staff have no reason to see a sign-in form. Send them straight
-    // to the ERP dashboard instead of the public brand homepage.
+    // to the workspace dashboard at its pinyin route `/tiaotiao`.
     if (pathname === "/login" || pathname === "/HKQ") {
-      return NextResponse.redirect(new URL("/erp", publicOrigin));
+      return NextResponse.redirect(new URL("/tiaotiao", publicOrigin));
     }
 
     const requestHeaders = new Headers(request.headers);

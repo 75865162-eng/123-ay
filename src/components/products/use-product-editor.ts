@@ -27,6 +27,10 @@ export function useProductEditor({ products, creatorName, identityKey, setActivi
   const [detailReady, setDetailReady] = useState(true);
   const [detailError, setDetailError] = useState("");
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  // Server-reserved SKU for a brand-new form. Replaces the old client-side
+  // nextSku(products) so two editors opening "new product" never collide.
+  const [reservedNewSku, setReservedNewSku] = useState("");
+  const [allocatingSku, setAllocatingSku] = useState(false);
   const requestSeq = useRef(0);
   const productsRef = useRef(products);
 
@@ -38,6 +42,7 @@ export function useProductEditor({ products, creatorName, identityKey, setActivi
       setIsEditorOpen(false);
       setActiveProduct(null);
       setImportedEditorDraft(null);
+      setReservedNewSku("");
       setDetailError("");
       setDetailReady(true);
     };
@@ -49,13 +54,40 @@ export function useProductEditor({ products, creatorName, identityKey, setActivi
     };
   }, [identityKey]);
 
-  function openNewProduct() {
-    requestSeq.current += 1;
+  /**
+   * Reserve a unique SKU on the server BEFORE opening a new form. Two editors
+   * opening at the same time each get a different SKU; the previous client-side
+   * max+1 calculation handed both of them the same number.
+   */
+  async function openNewProduct() {
+    const requestId = ++requestSeq.current;
+    const workspaceId = readCurrentWorkspaceId();
+    // Clear any stale session synchronously, before the async allocation, so a
+    // late import/save from a previous session cannot leak into the new form.
     setImportedEditorDraft(null);
-    setDetailError("");
     setActiveProduct(null);
+    setDetailError("");
     setDetailReady(true);
-    setIsEditorOpen(true);
+    setAllocatingSku(true);
+    try {
+      const response = await fetch("/api/products/allocate-sku", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-workspace-id": workspaceId },
+        body: JSON.stringify({ workspaceId }),
+      });
+      const data = await response.json() as { sku?: string; error?: string };
+      if (!response.ok || !data.sku) throw new Error(data.error || "SKU 分配失败");
+      if (requestId !== requestSeq.current || workspaceId !== readCurrentWorkspaceId()) return;
+      setReservedNewSku(data.sku);
+      setIsEditorOpen(true);
+    } catch (error) {
+      if (requestId !== requestSeq.current) return;
+      const message = error instanceof Error ? error.message : "SKU 分配失败";
+      setProductsError(`无法新建商品：${message}`);
+      setActivityLog((current) => [`新建商品失败：${message}`, ...current].slice(0, 8));
+    } finally {
+      if (requestId === requestSeq.current) setAllocatingSku(false);
+    }
   }
 
   function closeProductEditor() {
@@ -189,5 +221,5 @@ export function useProductEditor({ products, creatorName, identityKey, setActivi
     setActiveProduct((product) => product ? stripAmazonProductObservations(product) : null);
   }
 
-  return { activeProduct, importedEditorDraft, detailReady, detailError, isEditorOpen, openNewProduct, closeProductEditor, openProduct, prefetchProduct, alignProductDetail, handleSaveProduct, handleImportFile, clearAmazonObservations };
+  return { activeProduct, importedEditorDraft, detailReady, detailError, isEditorOpen, reservedNewSku, allocatingSku, openNewProduct, closeProductEditor, openProduct, prefetchProduct, alignProductDetail, handleSaveProduct, handleImportFile, clearAmazonObservations };
 }

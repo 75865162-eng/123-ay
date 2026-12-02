@@ -2,8 +2,9 @@ export const sessionCookieName = "amazon_bulk_ad_session";
 
 export const sessionMaxAgeSeconds = 60 * 60 * 12;
 
-// `/` is the public brand website. `/HKQ` is the canonical internal staff
-// sign-in route; `/login` is kept as a compatibility alias for existing links.
+// `/` is the public brand website. `/HKQ` is the internal staff sign-in route;
+// `/login` is kept as a compatibility alias. The workspace home lives at the
+// protected pinyin route `/tiaotiao` (条条), so it is NOT public.
 export const publicRoutes = ["/", "/HKQ", "/login", "/privacy-policy"];
 
 // /api/health is an unauthenticated liveness probe; it returns only {status:"ok"}.
