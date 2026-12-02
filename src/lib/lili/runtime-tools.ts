@@ -14,6 +14,24 @@ export class RuntimeToolError extends ToolNotDispatchedError {}
 const skillNames = new Set(["meta_search_skills", "meta_load_skill", "meta_list_workflows", ...skillMetaTools.map(tool => tool.name)]);
 /** Reviewed read endpoints observed in the fixed Xiyou runtime registry. Missing hints never grant arbitrary tools. */
 export const xiyouResearchReadTools = new Set(["get_asin_info", "get_asin_traffic", "get_asin_keywords", "get_asin_traffic_trends", "get_asin_keyword_traffic_trends", "get_asin_bsr_trends", "get_asin_variations"]);
+
+/**
+ * 前台对话 / Lili 通用运行时的付费外部工具只读判定。
+ *
+ * 与研究引擎的 canonicalResearchTool 严格白名单刻意分离：研究引擎按五阶段方法论绑定
+ * market_* 语义（评论证据、税率校验等），不能放开；而对话运行时只需要“只读”这一个安全属性，
+ * 成本由调用层约束（CHAT_LIMITS.maxToolCalls、积分计量 startPaidSourceMeter、POINTS_ENFORCE
+ * 余额门禁、MarketCallQuota 额度），因此按需求放开“能调用哪些工具”，仅排除明确的写/有状态工具。
+ *
+ * 端点未标注 readOnlyHint 时按名称前缀排除写操作与有状态研究入口；显式的 readOnlyHint:false 一律拒绝。
+ */
+const PAID_MUTATING_TOOL = /^(?:research_|(?:save|write|update|delete|remove|create|insert|drop|submit|apply|cancel|generate|report|upload)[_.-])/i;
+export function isPaidReadOnlyTool(name: unknown, readOnlyHint?: boolean): boolean {
+  if (typeof name !== "string" || !/^[A-Za-z0-9_.-]{1,100}$/.test(name)) return false;
+  if (readOnlyHint === false) return false;
+  if (PAID_MUTATING_TOOL.test(name)) return false;
+  return true;
+}
 export const runtimeName = (provider: ProviderId, name: string) => `${provider}__${name}`;
 
 /** Request-scoped registry. Only actual adapter definitions are exposed; shipped business catalog is never used. */

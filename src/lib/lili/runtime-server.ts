@@ -8,8 +8,7 @@ import { getSellerSpriteMcpSettings } from "@/lib/server/integration-settings";
 import { listSellerSpriteRemoteTools, callSellerSpriteRemoteTool } from "@/lib/integrations/sellersprite";
 import { toolConfigStore } from "./tool-config-server";
 import { createLiliTransport } from "@/lib/selection-research/lili-transport";
-import { sellerSpritePolicy } from "@/lib/selection-research/seller-transport";
-import { createRuntimeTools, xiyouResearchReadTools, type RuntimeProvider } from "./runtime-tools";
+import { createRuntimeTools, isPaidReadOnlyTool, type RuntimeProvider } from "./runtime-tools";
 import type { Transport } from "@/lib/selection-research/types";
 import { getCurrentUserFromRequest } from "@/lib/auth/session";
 import { SyncInputError } from "@/lib/amazon-sync/policy";
@@ -70,12 +69,12 @@ export async function runtimeToolsForUser(user: { id: string; organizationId: st
         async callTool(name, args, signal, schema) { return await callSellerSpriteRemoteTool(current, name, args, signal, schema) as never; },
       };
     });
-    providers.push({ id: "sellersprite", isReadOnly: tool => tool.annotations?.readOnlyHint !== false && Boolean(sellerSpritePolicy(tool)),
+    providers.push({ id: "sellersprite", isReadOnly: tool => isPaidReadOnlyTool(tool.name, tool.annotations?.readOnlyHint),
       ...(settings.enabled && settings.apiKey ? { transport: live } : { reason: "SELLERSPRITE_MCP_NOT_CONFIGURED" }) });
   } catch { providers.push({ id: "sellersprite", reason: "SELLERSPRITE_CONFIGURATION_UNAVAILABLE", isReadOnly: () => false }); }
   try {
     const settings = await toolConfigStore.read(scope);
-    providers.push({ id: "xiyou", isReadOnly: tool => tool.annotations?.readOnlyHint !== false && xiyouResearchReadTools.has(tool.name),
+    providers.push({ id: "xiyou", isReadOnly: tool => isPaidReadOnlyTool(tool.name, tool.annotations?.readOnlyHint),
       ...(settings.enabled && settings.mcpToken ? { transport: liveMarketTransport(async () => {
         await assertMarketAccess();
         const current = await toolConfigStore.read(scope);

@@ -152,3 +152,18 @@ test("observed SellerSprite dotted names map to reviewed read policies and real 
   validate({ type: ["string", "null"] }, null);
   assert.throws(() => validate({ type: ["string", "null"] }, 1));
 });
+
+test("chat paid-source allowlist admits arbitrary read tools but blocks writes and explicit non-read hints", async () => {
+  const { isPaidReadOnlyTool } = await import("@/lib/lili/runtime-tools");
+  // 放宽：远端只读工具无需命中研究白名单即可进入对话运行时。
+  assert.equal(isPaidReadOnlyTool("asin_list"), true);
+  assert.equal(isPaidReadOnlyTool("get_keyword_info"), true);
+  assert.equal(isPaidReadOnlyTool("discover_breakout_products"), true);
+  assert.equal(isPaidReadOnlyTool("quota_remaining"), true);
+  // 安全底线：写/有状态工具与显式只读否定一律拦截。
+  assert.equal(isPaidReadOnlyTool("generate_category_insight_resource"), false);
+  assert.equal(isPaidReadOnlyTool("research_start"), false);
+  assert.equal(isPaidReadOnlyTool("save_report"), false);
+  assert.equal(isPaidReadOnlyTool("get_asin_info", false), false);
+  assert.equal(isPaidReadOnlyTool("bad name!"), false);
+});

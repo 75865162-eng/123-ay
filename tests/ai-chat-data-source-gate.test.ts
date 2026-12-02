@@ -78,8 +78,8 @@ test("runtime 装配第三方付费源时复用已审核只读策略并做会话
   assert.match(runtime, /if \(enabled\.has\("sellersprite"\)\)/);
   assert.match(runtime, /if \(enabled\.has\("xiyou"\)\)/);
   assert.match(runtime, /createSellerSpriteResearchTransport/);
-  assert.match(runtime, /sellerSpritePolicy\(tool\)/);
-  assert.match(runtime, /xiyouResearchReadTools\.has\(tool\.name\)/);
+  assert.match(runtime, /createSellerSpriteResearchTransport\(settings, \{ relaxed: true \}\)/);
+  assert.match(runtime, /isPaidReadOnlyTool\(tool\.name, tool\.annotations\?\.readOnlyHint\)/);
   assert.match(runtime, /createLiliTransport/);
   // 工具发现与调用前后都要复验会话；不得把有状态 research_* 引入聊天。
   const sellersprite = runtime.split('if (enabled.has("sellersprite"))')[1]?.split("// 西柚")[0] ?? "";

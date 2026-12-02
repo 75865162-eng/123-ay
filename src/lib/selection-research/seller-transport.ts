@@ -1,4 +1,5 @@
 import { listSellerSpriteRemoteTools, callSellerSpriteRemoteTool, type SellerSpriteMcpSettings } from "@/lib/integrations/sellersprite";
+import { isPaidReadOnlyTool } from "@/lib/lili/runtime-tools";
 import { canonicalResearchTool } from "./engine";
 import type { ToolPolicy, Transport } from "./types";
 
@@ -18,12 +19,21 @@ export function sellerSpritePolicy(tool: { name: string; description?: string })
   };
 }
 
-/** Current user's existing SellerSprite setting; keys remain inside this transport. */
-export function createSellerSpriteResearchTransport(settings: SellerSpriteMcpSettings): Transport {
+/**
+ * Current user's existing SellerSprite setting; keys remain inside this transport.
+ * `relaxed` 仅供前台对话/Lili 通用运行时使用：放开“能调用哪些工具”的白名单，只保留只读安全判定，
+ * 成本交给调用层（工具调用次数、积分计量、余额门禁）约束。选品研究引擎不得传 relaxed=true——
+ * 它依赖 sellerSpritePolicy/canonicalResearchTool 的五阶段证据链语义。
+ */
+export function createSellerSpriteResearchTransport(settings: SellerSpriteMcpSettings, options?: { relaxed?: boolean }): Transport {
+  const accepts = (tool: { name: string; annotations?: { readOnlyHint?: boolean } }) =>
+    options?.relaxed
+      ? isPaidReadOnlyTool(tool.name, tool.annotations?.readOnlyHint)
+      : Boolean(sellerSpritePolicy(tool) && tool.annotations?.readOnlyHint !== false);
   return {
     async listTools(signal) {
       const remote = await listSellerSpriteRemoteTools(settings, signal);
-      return remote.filter((tool) => sellerSpritePolicy(tool) && tool.annotations?.readOnlyHint !== false).map((tool) => ({
+      return remote.filter(accepts).map((tool) => ({
         name: tool.name, description: tool.description,
         inputSchema: tool.inputSchema as never, annotations: { readOnlyHint: true },
       }));

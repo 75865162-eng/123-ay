@@ -1,4 +1,4 @@
-import { createRuntimeTools, runtimeName, type ProviderStatus, type RuntimeProvider, type RuntimeTools, type ExtraSkillTool } from "@/lib/lili/runtime-tools";
+import { createRuntimeTools, runtimeName, isPaidReadOnlyTool, type ProviderStatus, type RuntimeProvider, type RuntimeTools, type ExtraSkillTool } from "@/lib/lili/runtime-tools";
 import { publicResearchTools, callPublicResearchTool } from "@/lib/lili/public-research-tools";
 import { createChatSkillTools } from "./skill-tools";
 import type { AiModelSettings } from "@/lib/ai-settings";
@@ -7,9 +7,8 @@ import { createChatAmazonMcpIdentity, listDiscoverableAmazonMcpTools, invokeAmaz
 import { createErpSessionSellfoxMcpIdentity, invokeSellfoxMcp } from "@/lib/sellfox/mcp";
 import { sellfoxDiscoverableTools } from "@/lib/sellfox/mcp-tool-registry";
 import { getSellerSpriteMcpSettings } from "@/lib/server/integration-settings";
-import { createSellerSpriteResearchTransport, sellerSpritePolicy } from "@/lib/selection-research/seller-transport";
+import { createSellerSpriteResearchTransport } from "@/lib/selection-research/seller-transport";
 import { toolConfigStore } from "@/lib/lili/tool-config-server";
-import { xiyouResearchReadTools } from "@/lib/lili/runtime-tools";
 import { createLiliTransport } from "@/lib/selection-research/lili-transport";
 import { assertWorkspaceAccess } from "@/lib/workspace/access";
 import { SyncInputError } from "@/lib/amazon-sync/policy";
@@ -28,9 +27,9 @@ export type ChatRuntime = {
 /**
  * 组装聊天可用的只读运行时：仅装配用户在「数据源配置」中显式确认启用、且凭证可用的 provider。
  * Amazon 使用账号下 ACTIVE MCP 凭证身份（受 tools/scopes 约束），Sellfox 使用 ERP 会话身份（受凭证店铺范围约束）。
- * 卖家精灵/西柚是第三方付费只读数据源：仅复用 Lili 侧已审核的只读工具策略（sellerSpritePolicy /
- * xiyouResearchReadTools），工具发现与调用前后都做会话 + 工作区复验；付费审批属于选品研究任务域，
- * 聊天仅做即时只读查询，受 maxToolCalls 上限与全程审计约束，且不暴露任何写/有状态 research_* 工具。
+ * 卖家精灵/西柚是第三方付费只读数据源：按用户要求放开“能调用哪些工具”的白名单，仅保留只读安全判定
+ * （isPaidReadOnlyTool），工具发现与调用前后都做会话 + 工作区复验；成本由调用层约束（maxToolCalls 上限、
+ * 积分计量、余额门禁），聊天仅做即时只读查询，受全程审计约束，且不暴露任何写/有状态 research_* 工具。
  */
 export async function buildChatRuntime(
   scope: ChatScope,
@@ -117,10 +116,10 @@ export async function buildChatRuntime(
       if (!settings.enabled || !settings.apiKey?.trim() || !settings.serverUrl?.startsWith("http")) {
         providers.push({ id: "sellersprite", reason: "SELLERSPRITE_MCP_NOT_CONFIGURED", isReadOnly: () => false });
       } else {
-        const base = createSellerSpriteResearchTransport(settings);
+        const base = createSellerSpriteResearchTransport(settings, { relaxed: true });
         providers.push({
           id: "sellersprite",
-          isReadOnly: tool => tool.annotations?.readOnlyHint !== false && Boolean(sellerSpritePolicy(tool)),
+          isReadOnly: tool => isPaidReadOnlyTool(tool.name, tool.annotations?.readOnlyHint),
           transport: {
             async listTools(signal) {
               await assertSession();
@@ -152,7 +151,7 @@ export async function buildChatRuntime(
         const base = createLiliTransport({ endpoint: settings.mcpUrl, authorization: "Bearer " + settings.mcpToken });
         providers.push({
           id: "xiyou",
-          isReadOnly: tool => tool.annotations?.readOnlyHint !== false && xiyouResearchReadTools.has(tool.name),
+          isReadOnly: tool => isPaidReadOnlyTool(tool.name, tool.annotations?.readOnlyHint),
           transport: {
             async listTools(signal) {
               await assertSession();
