@@ -137,6 +137,57 @@ test("reopening a product image preview reuses its signed URL without another si
   expect(previewRequests).toBe(1);
 });
 
+test("利润试算即时计算材积重与旺季配送费，切换单位及手动覆盖", async ({ page }) => {
+  const state = await setup(page);
+  const section = page.getByRole("heading", { name: "区域 1：利润试算", exact: true }).locator("../..");
+  const row = section.locator("tbody tr").first();
+  const field = (column: number) => row.locator("td").nth(column).locator("input");
+  await field(1).fill("4");
+  await field(2).fill("2");
+  await field(3).fill("0.4");
+  await expect(row.locator("td").nth(5)).toHaveText("0.0005333");
+  await field(4).fill("1");
+  await field(6).fill("2");
+  await expect(field(8)).toHaveAttribute("placeholder", "5.47");
+  await field(8).fill("4");
+  await field(6).fill("22");
+  await expect(field(8)).toHaveValue("4");
+  await field(8).fill("");
+  await expect(field(8)).toHaveAttribute("placeholder", "6.29");
+  await section.getByRole("button", { name: "长 in", exact: true }).click();
+  await expect(field(1)).toHaveValue("1.5748");
+  await expect(section.getByRole("button", { name: "宽 in", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await section.getByRole("button", { name: "实际重 lb", exact: true }).click();
+  await expect(field(4)).toHaveValue("2.2046");
+  await expect(row.locator("td").nth(5)).toHaveText("0.001176");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(() => state.saves).toBe(1);
+  const saved = (state.product as Product & { workbookDetail: TrialProductDraft }).workbookDetail.pricingRows[0];
+  expect(saved).toMatchObject({ lengthCm: 4, widthCm: 2, heightCm: 0.4, actualWeightKg: 1, suggestedPrice: 22, fbaFee: 0 });
+});
+
+test("reopening a product image preview reuses its signed URL without another signing request", async ({ page }) => {
+  let previewRequests = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/products/image-urls") && (request.postDataJSON() as { fileIds: string[] }).fileIds.includes("preview-repeat")) previewRequests++;
+  });
+  await setup(page, "", [{ id: "image-repeat", name: "test.png", mimeType: "image/png", size: 1, storageType: "local", uploadedAt: "2026-11-02", thumbFileId: "thumb-repeat", previewFileId: "preview-repeat", thumbUrl: "/test.png", originalUrl: "/test.png" }]);
+  const open = page.getByTitle("点击查看大图").first();
+  const heading = page.getByRole("heading", { name: "图片预览", exact: true });
+  const preview = page.getByAltText("商品图片大图", { exact: true });
+  await open.click();
+  await expect(heading).toBeVisible();
+  await expect(preview).toBeVisible();
+  const source = await preview.getAttribute("src");
+  expect(previewRequests).toBe(1);
+  await heading.locator("../..").getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(heading).toHaveCount(0);
+  await open.click();
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveAttribute("src", source!);
+  expect(previewRequests).toBe(1);
+});
+
 test("without randomUUID the editor loads and preserves drafts across refresh", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
