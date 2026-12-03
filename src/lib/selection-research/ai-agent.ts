@@ -1,47 +1,57 @@
 import type { AiModelSettings } from "@/lib/ai-settings";
 import { fetchAiApi } from "@/lib/server/ai-fetch";
 import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOptions } from "@/lib/server/ai-runtime";
+import { canonicalResearchTool } from "./engine";
 import type { Action, Agent } from "./types";
 import { parseAction } from "./fixture";
 
 const PROMPT_CONTEXT_LIMIT = 180_000;
-const TOOL_DESCRIPTION_LIMIT = 400;
+const TOOL_CATALOG_LIMIT = 10_000;
+const TOOL_PARAM_LIMIT = 5;
 const SKILL_MARKDOWN_LIMIT = 16_000;
+const RAW_RESPONSE_LIMIT = 8_000;
 
 /**
- * Bound the tool catalog inside the AI prompt without touching the authoritative schema used for
- * argument validation. Live MCP registries can expose a single schema with hundreds of properties
- * or deep anyOf/allOf trees (e.g. erp__data_query >120KB); embedding all of them verbatim pushed the
- * prompt past 180KB and failed every live research run with RESEARCH_CONTEXT_TOO_LARGE_REQUIRES_REVIEW.
- * The compact form keeps tool name, a short description, every property name/type and required list
- * so the model can still choose a tool and build arguments; the host re-validates against the full
- * registry schema at dispatch time.
+ * Build the duobaoyu.ai-style compact tool catalog: the model sees tool NAMES (plus the canonical
+ * skill name and a few parameter names) and picks a few per step. Live MCP registries expose 100+
+ * tools whose full inputSchema can reach >120KB for a single tool; embedding them verbatim pushed
+ * the prompt past 180KB and failed every live research run with RESEARCH_CONTEXT_TOO_LARGE_REQUIRES_REVIEW.
+ *
+ * Two representations are returned:
+ *  - `tools`: minimal objects (name + empty inputSchema) so the model knows callable names and the
+ *    host still re-validates arguments against the live registry schema at dispatch time (engine.ts).
+ *  - `catalogText`: a <10KB plain-text table of `runtimeName => canonical | params` lines. This is the
+ *    skill-field -> datasource-field map: Skills declare canonical tools (market_find_products etc.),
+ *    the registry exposes runtime names (sellersprite__asin.list etc.), and canonicalResearchTool maps
+ *    between them. Keeping both lets the model answer a Skill's canonical field with the real tool name.
  */
-function compactToolForPrompt(tool: Record<string, unknown>): Record<string, unknown> {
-  const source = tool.inputSchema;
-  let inputSchema: Record<string, unknown> = { type: "object" };
-  if (source && typeof source === "object" && !Array.isArray(source)) {
-    const schema = source as Record<string, unknown>;
-    const properties = schema.properties;
-    if (properties && typeof properties === "object" && !Array.isArray(properties)) {
-      const compactProperties: Record<string, Record<string, unknown>> = {};
-      for (const [name, value] of Object.entries(properties as Record<string, unknown>)) {
-        if (value && typeof value === "object" && !Array.isArray(value)) {
-          const prop = value as Record<string, unknown>;
-          const entry: Record<string, unknown> = { type: typeof prop.type === "string" ? prop.type : "string" };
-          if (typeof prop.description === "string") entry.description = prop.description.slice(0, 80);
-          compactProperties[name] = entry;
-        } else {
-          compactProperties[name] = { type: "string" };
-        }
-      }
-      inputSchema = { type: typeof schema.type === "string" ? schema.type : "object", properties: compactProperties };
-      if (Array.isArray(schema.required)) inputSchema.required = (schema.required as unknown[]).slice(0, 100);
-      inputSchema.note = "compact catalog view; full schema is re-checked by the host at dispatch time";
-    }
+function buildToolCatalog(tools: Record<string, unknown>[]): { tools: Record<string, unknown>[]; catalogText: string } {
+  const minimal = tools.map((tool) => ({ name: typeof tool.name === "string" ? tool.name : "", inputSchema: { type: "object" } }));
+  const lines: string[] = [];
+  for (const tool of tools) {
+    const name = typeof tool.name === "string" ? tool.name : "";
+    const canonical = canonicalResearchTool(name);
+    const source = tool.inputSchema;
+    const properties = source && typeof source === "object" && !Array.isArray(source)
+      ? (source as Record<string, unknown>).properties : undefined;
+    const params = properties && typeof properties === "object" && !Array.isArray(properties)
+      ? Object.keys(properties as Record<string, unknown>).slice(0, TOOL_PARAM_LIMIT).join(",") : "";
+    const arrow = canonical && canonical !== name ? ` => ${canonical}` : "";
+    lines.push(`${name}${arrow} | ${params}`);
   }
-  const description = typeof tool.description === "string" ? tool.description.slice(0, TOOL_DESCRIPTION_LIMIT) : tool.description;
-  return { ...tool, description, inputSchema };
+  let catalogText = lines.join("\n");
+  if (Buffer.byteLength(catalogText, "utf8") > TOOL_CATALOG_LIMIT) {
+    // Fallback: names only, still under budget and enough for name-based dispatch.
+    catalogText = tools.map((tool) => (typeof tool.name === "string" ? tool.name : "")).join("\n");
+  }
+  return { tools: minimal, catalogText };
+}
+
+function compactRawResponse(raw: unknown): unknown {
+  if (raw === undefined || raw === null) return raw;
+  const serialized = typeof raw === "string" ? raw : JSON.stringify(raw);
+  if (serialized.length <= RAW_RESPONSE_LIMIT) return raw;
+  return { truncated: true, note: "原始响应过大已截断；关键证据以结构化 results/claims 为准。", head: serialized.slice(0, RAW_RESPONSE_LIMIT) };
 }
 
 function compactSkillForPrompt(skill: Record<string, unknown>): Record<string, unknown> {
@@ -55,16 +65,24 @@ export function createResearchAiAgent(settings: AiModelSettings, request: typeof
     if (!settings.apiKey) throw new Error("RESEARCH_AI_NOT_CONFIGURED");
     // Keep full evidence persisted, but avoid repeating registry/Skill snapshots inside every AI request.
     const run = context.run;
-    const compactTools = (context.tools as unknown as Record<string, unknown>[]).map(compactToolForPrompt);
+    const catalog = buildToolCatalog(context.tools as unknown as Record<string, unknown>[]);
     const compactSkill = compactSkillForPrompt(context.skill as unknown as Record<string, unknown>);
-    const prompt = JSON.stringify({ skill: compactSkill, tools: compactTools, run: {
-      id: run.id, validationFeedback: run.validationFeedback, brief: run.brief, requirement: run.requirement, asin: run.asin, marketplace: run.marketplace, stage: run.stage,
-      requiredProviders: run.requiredProviders, selectedCandidateId: run.selectedCandidateId, results: run.results,
-      calls: run.calls?.map(({ id, stage, provider, tool, arguments: args, status, rawResponse, errorCode }) => ({
-        id, stage, provider, tool, arguments: args, status, errorCode,
-        rawResponse: tool === "meta_load_skill" && args.skill_name === context.skill.name ? { note: "Exact Skill body is supplied in context.skill." } : rawResponse,
-      })),
-    } });
+    const prompt = JSON.stringify({
+      skill: compactSkill,
+      tools: catalog.tools,
+      toolCatalog: catalog.catalogText,
+      toolUsage: "只从 tools/catalogText 中选择实际注册的运行时工具名发起 call；catalogText 每行格式为 `运行时工具名 => skill规范名 | 参数名...`。Skill 用到的 market_* 等规范字段必须通过这里的 => 映射回运行时工具名，再用对应参数取数；不要用未注册的名字。参数以运行时真实 schema 为准，主机会在 dispatch 时校验。",
+      run: {
+        id: run.id, validationFeedback: run.validationFeedback, brief: run.brief, requirement: run.requirement, asin: run.asin, marketplace: run.marketplace, stage: run.stage,
+        requiredProviders: run.requiredProviders, selectedCandidateId: run.selectedCandidateId, results: run.results,
+        calls: run.calls?.map(({ id, stage, provider, tool, arguments: args, status, rawResponse, errorCode }) => ({
+          id, stage, provider, tool, arguments: args, status, errorCode,
+          rawResponse: tool === "meta_load_skill" && args.skill_name === context.skill.name
+            ? { note: "Exact Skill body is supplied in context.skill." }
+            : compactRawResponse(rawResponse),
+        })),
+      },
+    });
     if (prompt.length > PROMPT_CONTEXT_LIMIT) throw new Error("RESEARCH_CONTEXT_TOO_LARGE_REQUIRES_REVIEW");
     const chat = settings.wireApi === "chat_completions";
     const response = await request(buildAiTextEndpoint(settings), {
