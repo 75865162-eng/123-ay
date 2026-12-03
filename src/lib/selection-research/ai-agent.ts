@@ -30,7 +30,37 @@ const RAW_RESPONSE_LIMIT = 8_000;
  */
 const PARAM_TYPE_CODES: Record<string, string> = { string: "s", integer: "i", number: "n", boolean: "b", array: "a", object: "o" };
 
-function compactParams(tool: Record<string, unknown>): string {
+/**
+ * Short Use-when hints distilled from the LIVE MCP tool schemas (verified via tools/list).
+ * The previous catalog kept only names + param names + type codes, dropping the schema's own
+ * "Use when / Avoid when" semantics and enums. That made the model send a long natural-language
+ * product description where a category name / title / ASIN was required, yielding total=0 in
+ * xiyou and broad Patio/Lawn&Garden hits in SellerSprite. Only research-critical tools carry a
+ * hint so the catalog stays under TOOL_CATALOG_LIMIT; the host still re-validates every argument
+ * against the real schema at dispatch time (engine.ts).
+ */
+const TOOL_HINTS: Record<string, string> = {
+  market_find_node: "类目发现:keyword=类目名(非长产品词),取categoryId完整路径",
+  market_find_products: "商品检索:keyword=标题词,matchType=PHRASE/FUZZY/EXACT,searchType=TITLE/ASIN/BRAND,可传categoryId/dataMonth",
+  market_scan_node: "类目热销榜:categoryId=完整路径",
+  market_research_keyword: "关键词当前指标:keywords=≤20词查搜索量/购买率;month空=当前月",
+  market_mine_keywords: "词找词扩词:seedKeyword=种子词,仅在需扩词时用",
+  market_aba_trend: "关键词ABA周趋势",
+  market_get_asin: "ASIN详情:asins=ASIN列表",
+  market_get_reviews: "ASIN评论:asin=ASIN",
+  market_list_competitors: "ASIN相关竞品",
+  "xiyou__search_products": "商品筛选:query=品牌/标题/ASIN(勿用长描述),country=US/CA/MX/BR/UK/DE/FR/IT/ES,filters.categoryIds=一级类目ID",
+  "xiyou__discover_breakout_products": "潜力爆款:country=站点码,filters.categoryIds须一级类目(level=1),随机10个",
+  "xiyou__get_keyword_info": "关键词基础指标:搜索量/ABA/竞争度/建议竞价",
+  "xiyou__find_keyword_opportunities": "找关键词机会:按类目/搜索量/ABA/CPC条件筛词",
+  "xiyou__find_related_keywords": "以词找词:seedKeyword=种子词,相关词长尾词",
+  "xiyou__get_category_market_size_trends": "类目市场规模趋势:月度销量/销售额",
+};
+
+/** Enum params short enough to inline; long enums (marketplace/orderField) stay in the hint + real schema. */
+const KEY_ENUM_PARAMS = new Set(["matchType", "searchType", "interval", "days", "unit", "dimensionType", "bidType", "cycle"]);
+
+function compactParams(tool: Record<string, unknown>, withEnum: boolean): string {
   const source = tool.inputSchema;
   if (!source || typeof source !== "object" || Array.isArray(source)) return "";
   const schema = source as Record<string, unknown>;
@@ -42,25 +72,41 @@ function compactParams(tool: Record<string, unknown>): string {
   keys.sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
   return keys.slice(0, TOOL_PARAM_LIMIT).map((key) => {
     const prop = properties[key];
-    const type = prop && typeof prop === "object" && !Array.isArray(prop) && typeof (prop as Record<string, unknown>).type === "string"
-      ? (prop as Record<string, unknown>).type as string : "string";
-    return `${key}:${PARAM_TYPE_CODES[type] ?? "s"}${required.has(key) ? "!" : ""}`;
+    const obj = prop && typeof prop === "object" && !Array.isArray(prop) ? prop as Record<string, unknown> : {};
+    const type = typeof obj.type === "string" ? obj.type as string : "string";
+    let token = `${key}:${PARAM_TYPE_CODES[type] ?? "s"}${required.has(key) ? "!" : ""}`;
+    if (withEnum && KEY_ENUM_PARAMS.has(key) && Array.isArray(obj.enum) && obj.enum.length >= 2 && obj.enum.length <= 8) {
+      token += `[${obj.enum.map(String).join("|")}]`;
+    }
+    return token;
   }).join(",");
 }
 
 function buildToolCatalog(tools: Record<string, unknown>[]): { tools: Record<string, unknown>[]; catalogText: string } {
   const minimal = tools.map((tool) => ({ name: typeof tool.name === "string" ? tool.name : "", inputSchema: { type: "object" } }));
-  const lines: string[] = [];
-  for (const tool of tools) {
-    const name = typeof tool.name === "string" ? tool.name : "";
+  const nameOf = (t: Record<string, unknown>) => typeof t.name === "string" ? t.name : "";
+  const isKey = (name: string) => {
+    const canonical = canonicalResearchTool(name);
+    return !!(canonical && TOOL_HINTS[canonical]) || !!TOOL_HINTS[name];
+  };
+  const line = (t: Record<string, unknown>, rich: boolean) => {
+    const name = nameOf(t);
     const canonical = canonicalResearchTool(name);
     const arrow = canonical && canonical !== name ? ` => ${canonical}` : "";
-    lines.push(`${name}${arrow} | ${compactParams(tool)}`);
-  }
-  let catalogText = lines.join("\n");
+    if (!rich) return `${name}${arrow} | ${compactParams(t, false)}`;
+    const hintKey = canonical && TOOL_HINTS[canonical] ? canonical : name;
+    const hint = TOOL_HINTS[hintKey] ? ` # ${TOOL_HINTS[hintKey]}` : "";
+    return `${name}${arrow} | ${compactParams(t, true)}${hint}`;
+  };
+  // Tier 1: research-critical tools get Use-when hints + short enums, the rest stay compact.
+  let catalogText = tools.map((t) => line(t, isKey(nameOf(t)))).join("\n");
   if (Buffer.byteLength(catalogText, "utf8") > TOOL_CATALOG_LIMIT) {
-    // Fallback: names only, still under budget and enough for name-based dispatch.
-    catalogText = tools.map((tool) => (typeof tool.name === "string" ? tool.name : "")).join("\n");
+    // Tier 2: keep critical tools rich, degrade all others to names only.
+    catalogText = tools.map((t) => isKey(nameOf(t)) ? line(t, true) : nameOf(t)).join("\n");
+  }
+  if (Buffer.byteLength(catalogText, "utf8") > TOOL_CATALOG_LIMIT) {
+    // Tier 3 fallback: names only, still under budget and enough for name-based dispatch.
+    catalogText = tools.map(nameOf).join("\n");
   }
   return { tools: minimal, catalogText };
 }
@@ -89,7 +135,7 @@ export function createResearchAiAgent(settings: AiModelSettings, request: typeof
       skill: compactSkill,
       tools: catalog.tools,
       toolCatalog: catalog.catalogText,
-      toolUsage: "只从 tools/catalogText 中选择实际注册的运行时工具名发起 call；catalogText 每行格式为 `运行时工具名 => skill规范名 | 参数名...`。Skill 用到的 market_* 等规范字段必须通过这里的 => 映射回运行时工具名，再用对应参数取数；不要用未注册的名字。参数以运行时真实 schema 为准，主机会在 dispatch 时校验。",
+      toolUsage: "只从 tools/catalogText 中选择实际注册的运行时工具名发起 call；catalogText 每行格式为 `运行时工具名 => skill规范名 | 参数名:类型(!必填)[枚举] # 用途与关键约束`。# 后面是该工具的用途和参数取值要点，必须遵守（例如类目发现传类目名而非长产品词、site 用站点码枚举、商品检索 query 用品牌/标题/ASIN）。Skill 用到的 market_* 等规范字段必须通过这里的 => 映射回运行时工具名，再用对应参数取数；不要用未注册的名字。参数最终以运行时真实 schema 为准，主机会在 dispatch 时校验。",
       run: {
         id: run.id,
         validationFeedback: run.validationFeedback ? {
