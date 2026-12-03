@@ -6,11 +6,12 @@ import { NextResponse } from "next/server";
 import type { ApiPermissionResult } from "@/lib/auth/api-permissions";
 import type { PermissionAction } from "@/lib/accounts/permissions";
 import { researchMcpTools, callResearchMcpTool, dispatchResearchRequest } from "./research-tools";
-import { isResearchTool, researchToolActions, liliToolModule } from "./research-grants";
+import { isResearchTool, researchToolActions, liliToolModule, liliWriteToolNames, liliCapabilityToolName } from "./research-grants";
+import { adsWriteMcpTools } from "@/lib/sellfox/write-tools";
 import { publicResearchTools, callPublicResearchTool } from "./public-research-tools";
 import { createRuntimeTools } from "./runtime-tools";
 import { withResearchRequestAuthorization } from "@/lib/selection-research/request-authorization";
-import type { ObjectJson } from "@/lib/selection-research/types";
+import type { ObjectJson, ToolDefinition } from "@/lib/selection-research/types";
 
 export type ResearchMcpIdentity = { id: string; organizationId: string; workspaceId: string; userId: string; tools: string[]; revision: number };
 export type ResearchBearerDependencies = {
@@ -20,6 +21,8 @@ export type ResearchBearerDependencies = {
   erp?: (identity: ResearchMcpIdentity) => Promise<import("@/lib/selection-research/types").Transport>;
   marketAccess?: (identity: ResearchMcpIdentity, request: Request) => Promise<ObjectJson>;
   dispatch?: typeof dispatchResearchRequest;
+  /** 广告写回工具适配层；未注入时写工具调用返回 WRITE_ADAPTER_UNAVAILABLE（fail-closed）。 */
+  adsWrite?: (request: Request, name: string, args: ObjectJson) => Promise<ObjectJson>;
 };
 const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
 const json = (value: unknown, status = 200) => NextResponse.json(value, { status, headers: { ...headers, ...(status === 401 ? { "WWW-Authenticate": 'Bearer realm="lili-mcp"' } : {}) } });
@@ -46,10 +49,11 @@ export async function handleResearchBearerMcp(request: Request, body: Record<str
     if (!params || typeof params !== "object" || Array.isArray(params)) return failure(400);
     const args = params as Record<string, unknown>;
     tool = method === "tools/call" && typeof args.name === "string" ? args.name : null;
-    const needsErp = method === "tools/list" || method === "tools/call" && typeof args.name === "string" && identity.tools.includes(args.name) && !isResearchTool(args.name);
+    // 写工具由独立 adapter 处理，绝不借道 ERP 只读 transport。
+    const needsErp = method === "tools/list" || method === "tools/call" && typeof args.name === "string" && identity.tools.includes(args.name) && !isResearchTool(args.name) && !liliWriteToolNames.has(args.name);
     const erp = needsErp && deps.erp ? await deps.erp(identity) : undefined;
     const erpDefinitions = erp ? await erp.listTools(request.signal) : [];
-    const knownTools = new Set([...researchMcpTools.map(tool => tool.name), ...publicResearchTools.map(tool => tool.name), "meta_search_skills", "meta_load_skill", "meta_list_workflows", ...skillMetaTools.map(tool => tool.name), ...erpDefinitions.map(tool => tool.name)]);
+    const knownTools = new Set([...researchMcpTools.map(tool => tool.name), ...publicResearchTools.map(tool => tool.name), ...adsWriteMcpTools.map(tool => tool.name), "meta_search_skills", "meta_load_skill", "meta_list_workflows", ...skillMetaTools.map(tool => tool.name), ...erpDefinitions.map(tool => tool.name)]);
     if (tool && !knownTools.has(tool)) tool = "UNKNOWN";
     await deps.audit(identity, { requestId, method, tool, status: "STARTED" });
     if (!identity.tools.length) return failure(403);
@@ -57,7 +61,8 @@ export async function handleResearchBearerMcp(request: Request, body: Record<str
       // Revalidate expiry/revocation/revision and current role for each handler check.
       const current = await deps.authenticate(request.headers.get("authorization"), request);
       const identityChanged = current.id !== identity!.id || current.revision !== identity!.revision || current.userId !== identity!.userId || current.organizationId !== identity!.organizationId || current.workspaceId !== identity!.workspaceId;
-      const toolRevoked = tool !== null && isResearchTool(tool) && !current.tools.includes(tool);
+      // 能力清单是只读发现工具，不要求写授权；不参与 toolRevoked 检查。
+      const toolRevoked = tool !== null && tool !== liliCapabilityToolName && isResearchTool(tool) && !current.tools.includes(tool);
       if (identityChanged || toolRevoked || action === "approve" && (!current.tools.some(name => isResearchTool(name) && researchToolActions[name] === "approve" && liliToolModule(name) === moduleId && (name === tool || method === "tools/list")))) return { ok: false, response: failure(403) };
       const permission = await deps.permission(current, moduleId, action, incoming);
       if (permission.ok && (permission.user.id !== current.userId || permission.user.organizationId !== current.organizationId)) return { ok: false, response: failure(403) };
@@ -69,7 +74,10 @@ export async function handleResearchBearerMcp(request: Request, body: Record<str
     let result: unknown;
     if (method === "initialize") {
       if (!["2024-11-05", "2025-03-26", "2025-06-18"].includes(String(args.protocolVersion))) return failure(400);
-      result = { protocolVersion: args.protocolVersion, serverInfo: { name: "lili-mcp", version: liliVersion }, capabilities: { tools: {} }, instructions: liliInstructions };
+      // 写权限默认关闭：仅当凭证显式授予写工具时才声明 writeEnabled（对齐多宝鱼「默认关闭、单独开启」）。
+      const writeEnabled = identity.tools.some(name => liliWriteToolNames.has(name));
+      result = { protocolVersion: args.protocolVersion, serverInfo: { name: "lili-mcp", version: liliVersion }, capabilities: { tools: {} },
+        _meta: { writeEnabled, writeTools: [...liliWriteToolNames], writeTransport: "not_implemented" }, instructions: liliInstructions };
     } else if (method === "notifications/initialized") {
       if (body.id !== undefined) return failure(400);
       await deps.audit(identity, { requestId, method, tool, status: "SUCCEEDED" });
@@ -77,8 +85,15 @@ export async function handleResearchBearerMcp(request: Request, body: Record<str
       return new Response(null, { status: 202, headers });
     } else if (method === "ping") result = {};
     else if (method === "tools/list") {
-      const granted = [];
-      for (const definition of researchMcpTools) {
+      const granted: ToolDefinition[] = [];
+      for (const definition of [...researchMcpTools, ...adsWriteMcpTools]) {
+        // 能力发现工具只读、无副作用：任何有效凭证可见，不要求写授权。
+        if (definition.name === liliCapabilityToolName) {
+          if ((await authorize(liliToolModule(definition.name), researchToolActions[definition.name], request)).ok) granted.push({ ...definition,
+            inputSchema: { ...definition.inputSchema, properties: { ...(definition.inputSchema.properties as ObjectJson), workspaceId: { type: "string", const: identity.workspaceId } } },
+          });
+          continue;
+        }
         if (!isResearchTool(definition.name) || !identity.tools.includes(definition.name)) continue;
         if ((await authorize(liliToolModule(definition.name), researchToolActions[definition.name], request)).ok) granted.push({ ...definition,
           inputSchema: { ...definition.inputSchema, properties: { ...(definition.inputSchema.properties as ObjectJson), workspaceId: { type: "string", const: identity.workspaceId } } },
@@ -90,7 +105,15 @@ export async function handleResearchBearerMcp(request: Request, body: Record<str
       const input = args.arguments ?? {};
       if (!input || typeof input !== "object" || Array.isArray(input)) return failure(400);
       let output: unknown;
-      if (erpDefinitions.some(definition => definition.name === tool)) {
+      if (tool === liliCapabilityToolName || liliWriteToolNames.has(tool)) {
+        // 能力发现工具只读可直接调用；真正的写工具默认关闭：凭证未显式授予即拒绝。
+        if (tool !== liliCapabilityToolName && !identity.tools.includes(tool)) return failure(403);
+        if (!deps.adsWrite) { output = { ok: false, error: "WRITE_ADAPTER_UNAVAILABLE" }; }
+        else {
+          try { output = await deps.adsWrite(request, tool, input as ObjectJson); }
+          catch (error) { output = { ok: false, error: error instanceof Error ? error.message : "ADS_WRITE_FAILED" }; }
+        }
+      } else if (erpDefinitions.some(definition => definition.name === tool)) {
         const current = await deps.authenticate(request.headers.get("authorization"), request);
         if (current.id !== identity.id || current.revision !== identity.revision) return failure(403);
         output = await erp!.callTool(tool, input as ObjectJson, request.signal);

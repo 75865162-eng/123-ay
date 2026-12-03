@@ -36,7 +36,7 @@ test("bearer discovery exposes only explicit research grants and local Skills; E
   const restricted = fixture({ authenticate: async () => ({ ...identity, tools: ["research_read"] }) });
   const result = await (await rpc(restricted.deps, "tools/list")).json();
   assert.deepEqual(result.result.tools.filter((t: { name: string }) => t.name.startsWith("research_")).map((t: { name: string }) => t.name), ["research_prepare", "research_read"]);
-  assert.deepEqual(result.result.tools.map((tool: { name: string }) => tool.name).sort(), ["research_prepare", "research_read", "meta_search_skills", "meta_load_skill", "meta_list_workflows", "lili_ping", "meta_get_skill_manifest", "meta_get_market_access"].sort());
+  assert.deepEqual(result.result.tools.map((tool: { name: string }) => tool.name).sort(), ["research_prepare", "research_read", "meta_search_skills", "meta_load_skill", "meta_list_workflows", "lili_ping", "meta_get_skill_manifest", "meta_get_market_access", "write_capabilities"].sort());
   assert.equal(result.result.tools.find((t: { name: string }) => t.name === "research_read").inputSchema.properties.workspaceId.const, identity.workspaceId);
   assert.ok(result.result.tools.every((t: { name: string }) => !t.name.startsWith("erp__") && !t.name.startsWith("xiyou__") && !t.name.startsWith("sellersprite__")));
 });

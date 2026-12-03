@@ -40,6 +40,10 @@ export const researchBearerDependencies: ResearchBearerDependencies = {
     if (!result.transport) throw new Error("ERP_GRANT_UNAVAILABLE");
     return result.transport;
   },
+  async adsWrite(request, name, args) {
+    const { callAdsWriteTool } = await import("@/lib/sellfox/write-chat-server");
+    return callAdsWriteTool(request, name, args);
+  },
   async permission(identity, moduleId, action, request) {
     const denied = () => ({ ok: false as const, response: NextResponse.json({ error: "Forbidden." }, { status: 403 }) });
     const url = new URL(request.url);

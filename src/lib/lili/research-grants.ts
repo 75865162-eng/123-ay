@@ -16,8 +16,17 @@ export const researchToolActions = {
   research_recover: "edit",
   research_cancel: "edit",
   research_export: "export",
+  // 广告写回工具：显式独立授权，不随只读工具继承；两层确认（chat approve + sellfox approve）。
+  write_capabilities: "view",
+  ads_proposal_generate: "create",
+  ads_proposal_review: "view",
+  ads_proposal_execute: "approve",
 } as const satisfies Record<string, PermissionAction>;
 export type ResearchToolName = keyof typeof researchToolActions;
+/** 能力发现工具（只读）：任何有效凭证可调用，不要求写授权。 */
+export const liliCapabilityToolName = "write_capabilities";
+/** 真正会写（需独立写授权）的工具名集合：用于 initialize 声明 writeEnabled 与默认拒绝只读凭证。 */
+export const liliWriteToolNames = new Set(["ads_proposal_generate", "ads_proposal_review", "ads_proposal_execute"]);
 export const researchCredentialTools = [
   ["workflow_sync_review", "Lili 工作流：对话预览本人同步申请"],
   ["workflow_sync_confirm", "Lili 工作流：对话批准并应用本人同步申请"],
@@ -33,9 +42,14 @@ export const researchCredentialTools = [
   ["research_recover", "Lili 开品：恢复失败（不重放请求）"],
   ["research_cancel", "Lili 开品：取消本人研究"],
   ["research_export", "Lili 开品：保存已确认的 HTML 报告"],
+  ["ads_proposal_generate", "多宝鱼式广告写回：生成可审计优化方案（仅 PENDING，不写店铺）"],
+  ["ads_proposal_review", "多宝鱼式广告写回：预览执行计划与诚实写能力（无副作用）"],
+  ["ads_proposal_execute", "多宝鱼式广告写回：人类确认后走 fail-closed 闸门（当前版本恒未执行）"],
 ] as const;
 export function isResearchTool(name: string): name is ResearchToolName {
   return Object.hasOwn(researchToolActions, name);
 }
 
+// 写工具的展示层权限沿用 agents 模块（与 research 工具同口径，已验证可工作）；
+// 真实写权限由 write-chat-server 的 requireApiPermission("sellfox", view/edit/approve) 独立二次把关。
 export const liliToolModule = (name: string) => name.startsWith("workflow_sync_") ? "operations" : "agents";
