@@ -7,6 +7,9 @@ import { resolveUserAiTextSettings } from "@/lib/server/user-ai-settings";
 import { loadSkillBody } from "@/lib/skill-engine/config";
 import { SKILL_MODULE_ID, SKILL_RUN_ACTION, type SkillRunEvent, type DataSource } from "@/lib/skill-engine/types";
 import { runSkill } from "@/lib/skill-engine/runner";
+import { createSkillDataFetcher } from "@/lib/skill-engine/mcp-data-fetcher";
+import { getChatDataSourceSnapshot } from "@/lib/ai-chat/data-sources";
+import { getCurrentUserFromRequest } from "@/lib/auth/session";
 import { exportReport } from "@/lib/skill-engine/exporter";
 import { putReport } from "@/lib/skill-engine/report-store";
 
@@ -83,6 +86,24 @@ export async function POST(
       scope,
     );
 
+    // 可选实时取数：读取用户已在对话页确认启用的数据源，非阻塞（未配置则 Skill 仍按快照元数据出报告）。
+    const chatScope = { organizationId: user.organizationId, workspaceId: scope.workspaceId, userId: user.id };
+    const sessionGuard = async () => {
+      const current = await getCurrentUserFromRequest(request);
+      if (!current || current.id !== user.id || current.organizationId !== user.organizationId) {
+        throw new Error("ERP 登录会话已失效，请重新登录。");
+      }
+    };
+    let dataFetcher: ReturnType<typeof createSkillDataFetcher> | undefined;
+    try {
+      const snapshot = await getChatDataSourceSnapshot(chatScope);
+      if (snapshot.enabledProviders.length) {
+        dataFetcher = createSkillDataFetcher({ scope: chatScope, settings: aiSettings, enabledProviders: snapshot.enabledProviders, sessionGuard });
+      }
+    } catch {
+      // 数据源配置读取失败时降级为无实时取数，不影响 Skill 基本运行。
+    }
+
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -98,6 +119,7 @@ export async function POST(
               aiSettings,
               sources,
               actor: user.id,
+              dataFetcher,
             },
             {
               persistReport: async (report, fileName) => {

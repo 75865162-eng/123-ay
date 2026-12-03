@@ -4,6 +4,8 @@ import { listSkills, findSkill, skillMarkdown } from "@/lib/lili/catalog";
 import { getSkillManifest } from "@/lib/lili/skill-manifest";
 import { loadSkillBody } from "@/lib/skill-engine/config";
 import { runSkill } from "@/lib/skill-engine/runner";
+import { createSkillDataFetcher } from "@/lib/skill-engine/mcp-data-fetcher";
+import { getChatDataSourceSnapshot } from "@/lib/ai-chat/data-sources";
 import { exportReport } from "@/lib/skill-engine/exporter";
 import { putReport } from "@/lib/skill-engine/report-store";
 import { saveSkillRun } from "@/lib/skill-engine/run-history";
@@ -113,6 +115,22 @@ async function runSkillTool(context: SkillToolContext, args: ObjectJson): Promis
   const manifest = await getSkillManifest(view.slug).catch(() => null);
   const sources = await loadSkillSources(context.scope);
 
+  // 可选实时取数：沿用对话已确认启用的数据源；不注入 skill 工具，避免递归。
+  let dataFetcher: ReturnType<typeof createSkillDataFetcher> | undefined;
+  try {
+    const snapshot = await getChatDataSourceSnapshot(context.scope);
+    if (snapshot.enabledProviders.length) {
+      dataFetcher = createSkillDataFetcher({
+        scope: context.scope,
+        settings: context.settings,
+        enabledProviders: snapshot.enabledProviders,
+        sessionGuard: context.assertSession,
+      });
+    }
+  } catch {
+    // 读取数据源配置失败时降级为无实时取数。
+  }
+
   let done: Extract<SkillRunEvent, { type: "done" }> | undefined;
   let firstError: { code: string; message: string } | undefined;
   const generator = runSkill(
@@ -121,6 +139,7 @@ async function runSkillTool(context: SkillToolContext, args: ObjectJson): Promis
       aiSettings: context.settings,
       sources,
       actor: context.scope.userId,
+      dataFetcher,
     },
     {
       persistReport: async (report, fileName) => {

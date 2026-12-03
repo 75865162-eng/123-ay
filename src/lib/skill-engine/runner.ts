@@ -3,6 +3,7 @@ import { fetchAiApi } from "@/lib/server/ai-fetch";
 import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOptions } from "@/lib/server/ai-runtime";
 import { skillTableAvailability } from "@/lib/amazon-sync/skill-data";
 import type { DataSource, SkillReportRow, SkillRunEvent, SkillView, StructuredReport } from "./types";
+import type { SkillDataFetcher } from "./mcp-data-fetcher";
 
 /** 运行时不接触任何写接口：Skill 引擎只做只读分析，结论以报告呈现，写入仍走主系统审批流。 */
 
@@ -111,6 +112,11 @@ export type RunOptions = {
   aiSettings: AiModelSettings;
   sources: DataSource[];
   actor: string;
+  /**
+   * 可选只读取数器：提供时先用 MCP 真实拉取数据注入报告；缺省时保持原有「仅快照元数据」行为。
+   * 调用方需自行校验用户已确认启用数据源与工作区权限。
+   */
+  dataFetcher?: SkillDataFetcher;
 };
 
 /** 生成器完成后，运行方通过此回调取得结构化报告用于导出（流式事件本身不含大对象）。 */
@@ -129,8 +135,35 @@ export async function* runSkill(options: RunOptions, hooks: RunHooks): AsyncGene
   const { view, body, inputs, aiSettings, sources } = options;
 
   yield { type: "step", step: { id: "definition", label: "读取 Skill 定义", status: "done", detail: `${view.steps.length} 个分析步骤` } };
-  const dataContext = buildDataContext(view, sources);
+  let dataContext = buildDataContext(view, sources);
   yield { type: "step", step: { id: "data", label: "核对本地数据可用性", status: "done", detail: dataContext.includes(NEEDS_DATA) ? "部分数据缺失，将标注 NEEDS_DATA" : "已获取可用数据集摘要" } };
+
+  // 可选：经 MCP 真实取数注入报告。默认不启用，完全保持既有行为。
+  let fetchNotes: string[] = [];
+  if (options.dataFetcher) {
+    yield { type: "step", step: { id: "mcp", label: "通过 MCP 拉取实时数据", status: "running" } };
+    try {
+      const fetched = await options.dataFetcher({ skillName: view.name, skillSummary: view.summary, steps: view.steps, inputs });
+      if (fetched.text.trim()) {
+        dataContext += "\n\n=== 通过 MCP 实时查询到的真实数据（工具返回，非快照元数据）===\n" + fetched.text.trim();
+      }
+      fetchNotes = fetched.notes;
+      const ok = fetched.evidence.filter(e => e.status === "ok").length;
+      const failed = fetched.evidence.filter(e => e.status === "error").length;
+      yield {
+        type: "step",
+        step: {
+          id: "mcp",
+          label: "通过 MCP 拉取实时数据",
+          status: fetched.text.trim() ? "done" : "skipped",
+          detail: `成功 ${ok} 次${failed ? `、失败 ${failed} 次` : ""}${fetched.text.trim() ? "，数据已注入报告" : "，无可用数据"}`,
+        },
+      };
+    } catch (error) {
+      fetchNotes = ["MCP 取数失败，本报告仅基于已发布快照元数据。"];
+      yield { type: "step", step: { id: "mcp", label: "通过 MCP 拉取实时数据", status: "failed", detail: error instanceof Error ? error.message.slice(0, 120) : "取数失败" } };
+    }
+  }
 
   if (!aiSettings.apiKey) {
     yield { type: "error", code: "AI_NOT_CONFIGURED", message: "当前工作区未配置 AI 模型，无法生成报告。请先在系统设置中配置 AI 凭据。" };
@@ -189,6 +222,9 @@ export async function* runSkill(options: RunOptions, hooks: RunHooks): AsyncGene
 
   yield { type: "step", step: { id: "llm", label: "调用 AI 分析生成报告", status: "done" } };
   const report = parseStructuredReport(text);
+  if (fetchNotes.length) {
+    report.notes = [...(report.notes ?? []), ...fetchNotes];
+  }
 
   // 逐段推送，前端获得"流式"渲染体验（内容来自真实模型的完整输出）。
   const chunks = report.markdown.match(/[\s\S]{1,240}/g) ?? [report.markdown];
