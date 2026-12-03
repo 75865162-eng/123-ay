@@ -2,6 +2,7 @@ import type { AiModelSettings } from "@/lib/ai-settings";
 import { fetchAiApi } from "@/lib/server/ai-fetch";
 import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOptions } from "@/lib/server/ai-runtime";
 import { canonicalResearchTool } from "./engine";
+import { researchValidationMessages } from "./validation-feedback";
 import type { Action, Agent } from "./types";
 import { parseAction } from "./fixture";
 
@@ -90,7 +91,12 @@ export function createResearchAiAgent(settings: AiModelSettings, request: typeof
       toolCatalog: catalog.catalogText,
       toolUsage: "只从 tools/catalogText 中选择实际注册的运行时工具名发起 call；catalogText 每行格式为 `运行时工具名 => skill规范名 | 参数名...`。Skill 用到的 market_* 等规范字段必须通过这里的 => 映射回运行时工具名，再用对应参数取数；不要用未注册的名字。参数以运行时真实 schema 为准，主机会在 dispatch 时校验。",
       run: {
-        id: run.id, validationFeedback: run.validationFeedback, brief: run.brief, requirement: run.requirement, asin: run.asin, marketplace: run.marketplace, stage: run.stage,
+        id: run.id,
+        validationFeedback: run.validationFeedback ? {
+          ...run.validationFeedback,
+          message: researchValidationMessages[run.validationFeedback.code] ?? "上次结构校验失败，请修正后重新提交。",
+        } : undefined,
+        brief: run.brief, requirement: run.requirement, asin: run.asin, marketplace: run.marketplace, stage: run.stage,
         requiredProviders: run.requiredProviders, selectedCandidateId: run.selectedCandidateId, results: run.results,
         calls: run.calls?.map(({ id, stage, provider, tool, arguments: args, status, rawResponse, errorCode }) => ({
           id, stage, provider, tool, arguments: args, status, errorCode,
