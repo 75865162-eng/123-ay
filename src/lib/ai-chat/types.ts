@@ -64,7 +64,9 @@ export const CHAT_LIMITS = {
   maxModelCalls: 8,
   maxToolResultChars: 24000,
   maxContextChars: 120000,
-  requestTimeoutMs: 180_000,
+  // 多步长工作流（如「广告止血」串联 4 个 skill + 付费 MCP 工具）会超过 3 分钟；
+  // 放宽到 12 分钟，避免长流程被 AbortController 提前中止（This operation was aborted）。
+  requestTimeoutMs: 720_000,
   maxConversations: 200,
   maxMessagesPerConversation: 400,
 } as const;
