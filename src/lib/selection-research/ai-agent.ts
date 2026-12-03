@@ -42,7 +42,7 @@ const PARAM_TYPE_CODES: Record<string, string> = { string: "s", integer: "i", nu
 const TOOL_HINTS: Record<string, string> = {
   market_find_node: "类目发现:keyword=类目名(非长产品词),取categoryId完整路径",
   market_find_products: "商品检索:keyword=标题词,matchType=PHRASE/FUZZY/EXACT,searchType=TITLE/ASIN/BRAND,可传categoryId/dataMonth",
-  market_scan_node: "类目热销榜:categoryId=完整路径",
+  market_scan_node: "类目热销榜:dimension=product/brand/seller(必填,别用sales),categoryId=完整路径,topN≤100",
   market_research_keyword: "关键词当前指标:keywords=≤20词查搜索量/购买率;month空=当前月",
   market_mine_keywords: "词找词扩词:seedKeyword=种子词,仅在需扩词时用",
   market_aba_trend: "关键词ABA周趋势",
@@ -58,7 +58,7 @@ const TOOL_HINTS: Record<string, string> = {
 };
 
 /** Enum params short enough to inline; long enums (marketplace/orderField) stay in the hint + real schema. */
-const KEY_ENUM_PARAMS = new Set(["matchType", "searchType", "interval", "days", "unit", "dimensionType", "bidType", "cycle"]);
+const KEY_ENUM_PARAMS = new Set(["matchType", "searchType", "interval", "days", "unit", "dimension", "dimensionType", "bidType", "cycle"]);
 
 function compactParams(tool: Record<string, unknown>, withEnum: boolean): string {
   const source = tool.inputSchema;
