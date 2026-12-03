@@ -43,7 +43,7 @@ export interface PaidCallAuthorization {
 }
 export interface Run {
   brief?: ResearchBrief;
-  validationFeedback?: { code: string; stage: number; at: string; path?: string };
+  validationFeedback?: { code: string; stage: number; at: string; path?: string; tool?: string; toolSchema?: ObjectJson };
   budgetMode?: "reviewed" | "mock_unlimited" | "uncapped";
   executionMode?: "codex" | "server";
   aiConfigSource?: "workspace" | "server_runtime";

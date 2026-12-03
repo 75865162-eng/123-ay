@@ -24,20 +24,37 @@ const RAW_RESPONSE_LIMIT = 8_000;
  *    skill-field -> datasource-field map: Skills declare canonical tools (market_find_products etc.),
  *    the registry exposes runtime names (sellersprite__asin.list etc.), and canonicalResearchTool maps
  *    between them. Keeping both lets the model answer a Skill's canonical field with the real tool name.
+ *    Each parameter is annotated with a compact type code and a `!` when required, so the model builds
+ *    correctly-typed arguments on the first call (e.g. integer pages, non-empty string ids).
  */
+const PARAM_TYPE_CODES: Record<string, string> = { string: "s", integer: "i", number: "n", boolean: "b", array: "a", object: "o" };
+
+function compactParams(tool: Record<string, unknown>): string {
+  const source = tool.inputSchema;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return "";
+  const schema = source as Record<string, unknown>;
+  const properties = schema.properties && typeof schema.properties === "object" && !Array.isArray(schema.properties)
+    ? schema.properties as Record<string, unknown> : {};
+  const required = Array.isArray(schema.required) ? new Set(schema.required.filter((v): v is string => typeof v === "string")) : new Set<string>();
+  const keys = Object.keys(properties);
+  // Required first so the model always sees fields it MUST send within the budget.
+  keys.sort((a, b) => Number(required.has(b)) - Number(required.has(a)));
+  return keys.slice(0, TOOL_PARAM_LIMIT).map((key) => {
+    const prop = properties[key];
+    const type = prop && typeof prop === "object" && !Array.isArray(prop) && typeof (prop as Record<string, unknown>).type === "string"
+      ? (prop as Record<string, unknown>).type as string : "string";
+    return `${key}:${PARAM_TYPE_CODES[type] ?? "s"}${required.has(key) ? "!" : ""}`;
+  }).join(",");
+}
+
 function buildToolCatalog(tools: Record<string, unknown>[]): { tools: Record<string, unknown>[]; catalogText: string } {
   const minimal = tools.map((tool) => ({ name: typeof tool.name === "string" ? tool.name : "", inputSchema: { type: "object" } }));
   const lines: string[] = [];
   for (const tool of tools) {
     const name = typeof tool.name === "string" ? tool.name : "";
     const canonical = canonicalResearchTool(name);
-    const source = tool.inputSchema;
-    const properties = source && typeof source === "object" && !Array.isArray(source)
-      ? (source as Record<string, unknown>).properties : undefined;
-    const params = properties && typeof properties === "object" && !Array.isArray(properties)
-      ? Object.keys(properties as Record<string, unknown>).slice(0, TOOL_PARAM_LIMIT).join(",") : "";
     const arrow = canonical && canonical !== name ? ` => ${canonical}` : "";
-    lines.push(`${name}${arrow} | ${params}`);
+    lines.push(`${name}${arrow} | ${compactParams(tool)}`);
   }
   let catalogText = lines.join("\n");
   if (Buffer.byteLength(catalogText, "utf8") > TOOL_CATALOG_LIMIT) {
