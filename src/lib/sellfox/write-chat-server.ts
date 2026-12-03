@@ -10,18 +10,13 @@
  */
 import { prisma } from "@/lib/db/prisma";
 import { authenticateAmazonMcp } from "@/lib/amazon-sync/mcp";
-import { requireApiPermission } from "@/lib/auth/api-permissions";
+import { assertAmazonAction } from "@/lib/amazon-sync/data-access";
+import { researchToolActions, liliToolModule } from "@/lib/lili/research-grants";
 import type { ObjectJson } from "@/lib/selection-research/types";
 import { executeAdsWriteTool, type AdsWriteDeps, type ScopedProposal } from "./write-tools";
 import { generateAdsProposals } from "./ads-proposal";
 
 const mcpAudience = (request: Request) => new URL("/api/lili/mcp", process.env.LILI_PUBLIC_ORIGIN || request.url).href;
-const WRITE_ACTION: Record<string, "view" | "edit" | "approve"> = {
-  write_capabilities: "view",
-  ads_proposal_generate: "edit",
-  ads_proposal_review: "view",
-  ads_proposal_execute: "approve",
-};
 const CAPABILITY_TOOL = "write_capabilities";
 
 export async function callAdsWriteTool(request: Request, name: string, args: ObjectJson): Promise<ObjectJson> {
@@ -37,10 +32,17 @@ export async function callAdsWriteTool(request: Request, name: string, args: Obj
   const requestedWorkspace = typeof args.workspaceId === "string" ? args.workspaceId : "";
   if (requestedWorkspace !== current.workspaceId) throw new Error("ADS_WRITE_ACCESS_DENIED");
 
-  const permission = await requireApiPermission("sellfox", WRITE_ACTION[name] ?? "view", request);
-  if (!permission.ok || permission.user.organizationId !== current.organizationId || permission.user.id !== current.userId) throw new Error("ADS_WRITE_ACCESS_DENIED");
-
   const scope = { organizationId: current.organizationId, workspaceId: current.workspaceId };
+  // Bearer MCP 请求没有浏览器 session：权限必须基于凭证身份（与 sync-chat-server 同范式）。
+  // write_capabilities 是只读发现工具，Bearer 身份验证已足够；真正写工具按 sellfox 模块逐动作校验。
+  if (name !== CAPABILITY_TOOL) {
+    try {
+      // 与凭证创建时的授权校验同口径（liliToolModule + researchToolActions），确保"能授权就能调用"。
+      await assertAmazonAction(scope, current.userId, researchToolActions[name as keyof typeof researchToolActions] ?? "view", prisma, liliToolModule(name));
+    } catch {
+      throw new Error("ADS_WRITE_ACCESS_DENIED");
+    }
+  }
   const deps: AdsWriteDeps = {
     async findApproved(ids) {
       await reauth();
