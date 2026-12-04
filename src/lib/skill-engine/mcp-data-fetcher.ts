@@ -6,6 +6,7 @@ import type { ChatScope } from "@/lib/ai-chat/types";
 import { CHAT_LIMITS } from "@/lib/ai-chat/types";
 import { buildChatRuntime } from "@/lib/ai-chat/runtime";
 import type { ChatDataProvider } from "@/lib/ai-chat/data-sources";
+import { canonicalResearchTool } from "@/lib/selection-research/engine";
 
 /**
  * Skill 引擎的可选只读取数器：让 Skill 在生成报告前，像 AI 对话一样经 MCP 真实调用
@@ -45,6 +46,8 @@ export type SkillDataFetcher = (hint: {
   skillSummary: string;
   steps: string[];
   inputs: Record<string, string>;
+  /** Skill 声明的工具规范名（来自 skills.json tools）。用于把取数工具收敛到本技能实际需要的范围。 */
+  declaredTools?: string[];
 }) => Promise<SkillDataFetchResult>;
 
 const FETCH_PROTOCOL = `你是电商数据取数助手，只能通过受控只读工具获取真实数据，绝不编造数字。
@@ -116,6 +119,29 @@ async function callModel(settings: AiModelSettings, system: string, user: string
   return text;
 }
 
+/**
+ * 把发现到的运行时工具收敛到当前 Skill 实际需要的范围。
+ *
+ * 旧行为把全部 dataTools.slice(0,60) 连参数签名一起塞给取数模型，模型在 60 个工具里挑，
+ * 容易选错、做无关调用、烧付费预算。这里按 skill 声明的工具分两层：
+ *  - primary：命中 declaredTools（按 canonical / 运行时名 / remoteName 任一匹配）→ 给完整参数签名；
+ *  - fallback：其余只读工具 → 只给名字，作为声明映射不全时的兜底，避免取数能力退化为空。
+ * 这样模型优先看真正该用的工具，同时保留应急能力。
+ */
+export function rankSkillTools<T extends { name: string; remoteName?: string; provider?: string }>(
+  tools: T[],
+  declaredTools: string[] | undefined,
+): { primary: T[]; fallback: T[] } {
+  if (!declaredTools?.length) return { primary: [], fallback: tools };
+  const normalize = (s: string) => s.replace(/^[^_]+__/, "").replace(/[._]/g, "").toLowerCase();
+  const declared = new Set(declaredTools.map(normalize));
+  const isPrimary = (tool: T) => {
+    const names = [tool.name, tool.remoteName ?? "", canonicalResearchTool(tool.name) ?? ""];
+    return names.some((name) => name && declared.has(normalize(name)));
+  };
+  return { primary: tools.filter(isPrimary), fallback: tools.filter((tool) => !isPrimary(tool)) };
+}
+
 function boundResult(value: unknown): { text: string; rowCount?: number } {
   let rowCount: number | undefined;
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -159,9 +185,16 @@ export function createSkillDataFetcher(options: {
       return { text: "", evidence, notes: ["已启用的数据源当前没有可用的只读工具，无法实时取数。"] };
     }
 
-    const toolListText = dataTools.slice(0, 60)
+    // 按当前 Skill 声明的工具分层：primary 给完整参数签名，其余只读工具只给名字兜底。
+    const { primary, fallback } = rankSkillTools(dataTools, hint.declaredTools);
+    const primaryText = primary.slice(0, 40)
       .map(t => `- ${t.name} [${t.provider}]: ${short(t.description, 200)} 参数: ${short(JSON.stringify(t.inputSchema?.properties ?? {}), 400)}`)
       .join("\n");
+    const fallbackText = fallback.slice(0, 40).map(t => `- ${t.name} [${t.provider}]`).join("\n");
+    const toolListText = [
+      primaryText ? `【本技能声明的工具，优先使用，含参数签名】\n${primaryText}` : "",
+      fallbackText ? `【其他可用只读工具，仅在声明工具无法满足时按需使用，调用前先确认参数】\n${fallbackText}` : "",
+    ].filter(Boolean).join("\n");
     const system = FETCH_PROTOCOL + `\n当前时间(UTC): ${new Date().toISOString()}\n可用工具（只能从中选择）：\n${toolListText}`;
     const history: Array<{ role: string; content: string }> = [{
       role: "user",

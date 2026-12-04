@@ -4,12 +4,16 @@ import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOption
 import { skillTableAvailability } from "@/lib/amazon-sync/skill-data";
 import type { DataSource, SkillReportRow, SkillRunEvent, SkillView, StructuredReport } from "./types";
 import type { SkillDataFetcher } from "./mcp-data-fetcher";
+import { extractSkillExecutionSections } from "@/lib/skill-body-digest";
 
 /** 运行时不接触任何写接口：Skill 引擎只做只读分析，结论以报告呈现，写入仍走主系统审批流。 */
 
 const NEEDS_DATA = "NEEDS_DATA";
 
 function systemInstructions(view: SkillView, body: string, dataContext: string): string {
+  // 只喂执行段：SKILL.md 是打包了通用英文模板的全能文档，整份塞入会稀释真正该执行的
+  // 粒粒步骤/工具/护栏。按标题边界提取执行段，保留版本信息，丢弃 Capabilities/Workflow 等模板。
+  const execution = extractSkillExecutionSections(body);
   return [
     "你是条条的运营分析助手，基于给定 Skill 定义与可用的本地数据事实，输出分析报告。",
     "严格约束：",
@@ -27,8 +31,8 @@ function systemInstructions(view: SkillView, body: string, dataContext: string):
     view.summary,
     "=== Skill 执行步骤（须遵循的分析路径）===",
     view.steps.map((step, index) => `${index + 1}. ${step}`).join("\n"),
-    "=== Skill 完整定义 ===",
-    body || "（该 Skill 无附加正文，按摘要与步骤执行。）",
+    "=== Skill 执行定义（已剔除通用模板段落，仅保留本店执行要点/步骤/工具/护栏）===",
+    execution.text || "（该 Skill 无附加正文，按摘要与步骤执行。）",
     "=== 本地数据事实（真实来源；未提供即视为缺失）===",
     dataContext,
   ].join("\n");
@@ -143,7 +147,7 @@ export async function* runSkill(options: RunOptions, hooks: RunHooks): AsyncGene
   if (options.dataFetcher) {
     yield { type: "step", step: { id: "mcp", label: "通过 MCP 拉取实时数据", status: "running" } };
     try {
-      const fetched = await options.dataFetcher({ skillName: view.name, skillSummary: view.summary, steps: view.steps, inputs });
+      const fetched = await options.dataFetcher({ skillName: view.name, skillSummary: view.summary, steps: view.steps, inputs, declaredTools: view.tools });
       if (fetched.text.trim()) {
         dataContext += "\n\n=== 通过 MCP 实时查询到的真实数据（工具返回，非快照元数据）===\n" + fetched.text.trim();
       }

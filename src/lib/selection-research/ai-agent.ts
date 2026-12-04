@@ -5,12 +5,33 @@ import { canonicalResearchTool } from "./engine";
 import { researchValidationMessages } from "./validation-feedback";
 import type { Action, Agent } from "./types";
 import { parseAction } from "./fixture";
+import { extractSkillExecutionSections } from "@/lib/skill-body-digest";
 
 const PROMPT_CONTEXT_LIMIT = 180_000;
 const TOOL_CATALOG_LIMIT = 10_000;
 const TOOL_PARAM_LIMIT = 5;
 const SKILL_MARKDOWN_LIMIT = 16_000;
-const RAW_RESPONSE_LIMIT = 8_000;
+// Each live MCP tool call can return 100KB-560KB (competitor lists, keyword reports). The old
+// head-only 8KB slice dropped every price/sales/rating field (they appear after the first 8KB),
+// so the model only saw metadata and emitted NEEDS_DATA reports. Keep a structured, high-density
+// digest instead: real data fields (asin/price/rating/sales/keyword...) fit in 12KB, and 12 calls
+// stay under PROMPT_CONTEXT_LIMIT (12KB*12=144KB + catalog/skill ~26KB < 180KB).
+const RAW_RESPONSE_LIMIT = 12_000;
+const DIGEST_MAX_ROWS = 50;
+/** Fields worth feeding to the analysis model. Everything else (traffic/trends/images) is dropped. */
+const DIGEST_DATA_FIELDS = new Set([
+  "asin", "primaryAsin", "sku", "brand", "title", "name", "keyword", "categoryId", "nodePath",
+  "categoryName", "productCount", "price", "priceDistribution", "rating", "stars", "ratings",
+  "reviewCount", "reviews", "fba", "amzSales", "sales", "salesRevenue", "units", "bsr", "bsrId",
+  "sellers", "fulfillmentType", "streetDate", "month", "resultStatus", "value", "min", "max",
+  "total", "status", "cost_credits", "chargedUnits", "remainingUnits", "dataMonth", "dataMode",
+  // Keyword / ABA metrics (xiyou get_keyword_info, sellersprite keyword reports).
+  "searchTerm", "searchTermZh", "weeklySearchVolume", "searchFrequencyRank", "costPerClick",
+  "maxSuggestedBid", "minSuggestedBid", "clickConversionRate", "organicRotation",
+  "organicRotationTier", "competitiveDifficulty", "competitiveDifficultyTier", "abaReport",
+  "reportFromDate", "reportToDate", "clickShare", "conversionShare", "grain", "fields",
+  "freshness", "lastSyncAt", "warnings", "missingTools", "evidence", "skill", "readiness",
+]);
 
 /**
  * Build the duobaoyu.ai-style compact tool catalog: the model sees tool NAMES (plus the canonical
@@ -111,16 +132,67 @@ function buildToolCatalog(tools: Record<string, unknown>[]): { tools: Record<str
   return { tools: minimal, catalogText };
 }
 
-function compactRawResponse(raw: unknown): unknown {
+/** Unwrap an MCP tool response into its payload object (structuredContent preferred, else content[0].text JSON). */
+export function unwrapMcpPayload(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const result = (raw as Record<string, unknown>).result;
+  if (!result || typeof result !== "object") return raw;
+  const r = result as Record<string, unknown>;
+  if (r.structuredContent && typeof r.structuredContent === "object") return r.structuredContent;
+  const content = r.content;
+  if (Array.isArray(content) && content.length) {
+    const first = content[0] as Record<string, unknown>;
+    const text = typeof first?.text === "string" ? first.text : "";
+    if (text && (text.trimStart().startsWith("{") || text.trimStart().startsWith("["))) {
+      try { return JSON.parse(text); } catch { /* fall through to raw */ }
+    }
+  }
+  return raw;
+}
+
+/** Keep only data fields; collapse known big arrays so the digest carries real numbers, not metadata. */
+export function digestRecord(value: unknown, depth = 0): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value !== "object") return value;
+  if (depth > 6) return undefined;
+  if (Array.isArray(value)) {
+    if (!value.length) return [];
+    return value.slice(0, DIGEST_MAX_ROWS).map((row) => digestRecord(row, depth + 1));
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    // Big narrative arrays (trends/traffic/timeline) would blow the budget; keep a compact hint.
+    if (["trends", "traffic", "asinsTrends", "periods", "imageUrl", "amzCategoryTree", "internalCategoryTree", "badges"].includes(key)) continue;
+    if (DIGEST_DATA_FIELDS.has(key) || depth === 0 || ["data", "items", "list", "page", "billing"].includes(key)) {
+      const compacted = digestRecord(val, depth + 1);
+      if (compacted !== undefined) out[key] = compacted;
+    }
+  }
+  return out;
+}
+
+export function compactRawResponse(raw: unknown): unknown {
   if (raw === undefined || raw === null) return raw;
-  const serialized = typeof raw === "string" ? raw : JSON.stringify(raw);
-  if (serialized.length <= RAW_RESPONSE_LIMIT) return raw;
-  return { truncated: true, note: "原始响应过大已截断；关键证据以结构化 results/claims 为准。", head: serialized.slice(0, RAW_RESPONSE_LIMIT) };
+  const payload = unwrapMcpPayload(raw);
+  // Always feed the unwrapped payload: MCP responses duplicate the same JSON in both
+  // structuredContent and content[0].text; returning raw doubles the tokens for no gain.
+  const digest = digestRecord(payload);
+  let text = typeof digest === "string" ? digest : JSON.stringify(digest);
+  const truncated = text.length > RAW_RESPONSE_LIMIT;
+  if (truncated) {
+    text = text.slice(0, RAW_RESPONSE_LIMIT) + "…[结构化摘要已按字符预算截断，完整证据见持久化 rawResponse]";
+  }
+  return { structuredDigest: true, truncated, note: truncated
+    ? "原始响应过大，已提取真实数据字段（价格/销量/评分/关键词等）供分析；完整原始证据以持久化调用的 rawResponse 为准。"
+    : "已解包 MCP 响应，仅保留真实数据字段，剔除重复的 content.text 与图片/趋势冗余。", data: text };
 }
 
 function compactSkillForPrompt(skill: Record<string, unknown>): Record<string, unknown> {
-  if (typeof skill?.markdown !== "string" || skill.markdown.length <= SKILL_MARKDOWN_LIMIT) return skill;
-  return { ...skill, markdown: skill.markdown.slice(0, SKILL_MARKDOWN_LIMIT) + "\n…[Skill 正文已截断，完整正文请用 meta_load_skill 加载]" };
+  if (typeof skill?.markdown !== "string") return skill;
+  // 按执行段裁剪而非从头截 N 字符：SKILL.md 末尾的粒粒步骤/工具/护栏才是本阶段要执行的，
+  // 截前 N 字符会精确丢掉它们，只留下通用英文模板。无执行段命中时 extract 内部会回退并按预算截断。
+  const digest = extractSkillExecutionSections(skill.markdown, SKILL_MARKDOWN_LIMIT);
+  return { ...skill, markdown: digest.text, bodyScope: "execution-sections-only" };
 }
 
 /** Existing ERP AI transport, credentials remain exclusively in request headers. */
