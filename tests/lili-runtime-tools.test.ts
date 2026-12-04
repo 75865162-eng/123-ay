@@ -167,3 +167,21 @@ test("chat paid-source allowlist admits arbitrary read tools but blocks writes a
   assert.equal(isPaidReadOnlyTool("get_asin_info", false), false);
   assert.equal(isPaidReadOnlyTool("bad name!"), false);
 });
+
+test("参数校验失败时 RuntimeToolError 携带精确字段原因供模型自修正", async () => {
+  const { RuntimeToolError } = await import("@/lib/lili/runtime-tools");
+  const runtime = createRuntimeTools([
+    { id: "erp", isReadOnly: () => true, transport: {
+      async listTools() { return [{ name: "data_query", inputSchema: schema }]; },
+      async callTool() { return {}; },
+    } },
+  ]);
+  // 缺少必填 asin：应抛 INVALID_TOOL_ARGUMENTS 且 detail 指明 $.asin
+  let caught: unknown;
+  try {
+    await runtime.call("erp__data_query", {} as never, new AbortController().signal, schema);
+  } catch (error) { caught = error; }
+  assert.ok(caught instanceof RuntimeToolError, "应抛 RuntimeToolError");
+  assert.equal((caught as RuntimeToolError).code, "INVALID_TOOL_ARGUMENTS");
+  assert.match((caught as RuntimeToolError).detail ?? "", /asin/);
+});

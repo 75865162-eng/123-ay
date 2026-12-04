@@ -6,6 +6,8 @@ import type { ChatScope } from "@/lib/ai-chat/types";
 import { CHAT_LIMITS } from "@/lib/ai-chat/types";
 import { buildChatRuntime } from "@/lib/ai-chat/runtime";
 import type { ChatDataProvider } from "@/lib/ai-chat/data-sources";
+import { toolFailureFeedback } from "@/lib/ai-chat/tool-failure-feedback";
+import { RuntimeToolError } from "@/lib/lili/runtime-tools";
 import { canonicalResearchTool } from "@/lib/selection-research/engine";
 
 /**
@@ -237,9 +239,13 @@ export function createSkillDataFetcher(options: {
             history.push({ role: "tool", content: `${name} 返回：${bounded.text}` });
           } catch (error) {
             const code = error instanceof Error ? error.message.slice(0, 80) : "TOOL_FAILED";
+            // 参数类错误回传精确原因（如 SCHEMA_REQUIRED:$.asin），让模型自修正重试；
+            // 不可用/授权/Schema 变更等不可修正错误才如实告知不可得。遵循 MCP self-correction 规范。
+            const detail = error instanceof RuntimeToolError ? error.detail : undefined;
+            const feedback = toolFailureFeedback(name, { code, detail });
             evidence.push({ seq, provider: tool.provider, tool: tool.remoteName ?? name, argsSummary, status: "error", errorCode: code, durationMs: Date.now() - started });
             history.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: name, arguments: action.arguments ?? {} }) });
-            history.push({ role: "tool", content: `${name} 调用失败：${code}。请如实说明该数据不可得，不要编造。` });
+            history.push({ role: "tool", content: feedback.content });
           }
         }
       }

@@ -96,14 +96,15 @@ async function loadSkillSources(scope: ChatScope): Promise<DataSource[]> {
     where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId },
     select: {
       id: true, resource: true, sellerAccountId: true, marketplaceId: true,
-      activeRunId: true, lastSuccessAt: true, rowCount: true,
+      activeRunId: true, lastSuccessAt: true, rowCount: true, freshnessMinutes: true,
       publishedRun: {
         select: { status: true, executionVersion: true, resource: true, sourceId: true, finishedAt: true, stage: true },
       },
     },
     take: 201,
   });
-  return rows.slice(0, 200).map((row) => ({ ...row, freshnessMinutes: 1440, publishedRun: row.publishedRun }));
+  // 用数据源真实过期阈值，缺失才回退默认值；不再一律 1440 掩盖真实新鲜度。
+  return rows.slice(0, 200).map((row) => ({ ...row, freshnessMinutes: row.freshnessMinutes ?? 1440, publishedRun: row.publishedRun }));
 }
 
 async function runSkillTool(context: SkillToolContext, args: ObjectJson): Promise<Json> {

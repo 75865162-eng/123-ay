@@ -67,16 +67,17 @@ export async function POST(
         where: { organizationId: user.organizationId, workspaceId: scope.workspaceId },
         select: {
           id: true, resource: true, sellerAccountId: true, marketplaceId: true,
-          activeRunId: true, lastSuccessAt: true, rowCount: true,
+          activeRunId: true, lastSuccessAt: true, rowCount: true, freshnessMinutes: true,
           publishedRun: {
             select: { status: true, executionVersion: true, resource: true, sourceId: true, finishedAt: true, stage: true },
           },
         },
         take: 201,
       });
+      // 用数据源真实过期阈值，缺失才回退默认值；不再一律 1440 掩盖真实新鲜度。
       sources = rows.slice(0, 200).map((row) => ({
         ...row,
-        freshnessMinutes: 1440,
+        freshnessMinutes: row.freshnessMinutes ?? 1440,
         publishedRun: row.publishedRun,
       }));
     }
@@ -148,7 +149,17 @@ export async function POST(
                     provider: aiSettings.provider,
                     marketplace: String(inputs.marketplace ?? "").toUpperCase(),
                   });
-                } catch {
+                } catch (persistError) {
+                  // 历史落库失败不能静默吞掉：结构化日志便于审计定位（如存储目录权限不足）。
+                  // 下载本身已成功，仍如实返回 historyId=null，不伪造历史 id。
+                  console.error(JSON.stringify({
+                    event: "skill_run_history_persist_failed",
+                    slug: loaded.view.slug,
+                    organizationId: user.organizationId,
+                    userId: user.id,
+                    error: persistError instanceof Error ? persistError.message.slice(0, 200) : "UNKNOWN",
+                    at: new Date().toISOString(),
+                  }));
                   historyId = null;
                 }
                 persistedSuccess = true;

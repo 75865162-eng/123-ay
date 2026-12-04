@@ -10,7 +10,14 @@ export type ProviderStatus = { provider: ProviderId; status: "connected" | "not_
 export type RuntimeProvider = { id: ProviderId; transport?: Transport; reason?: string; isReadOnly(tool: ToolDefinition): boolean };
 /** Extra read-only Skill tools a caller (e.g. the chat runtime) opts into, with their dispatcher. */
 export type ExtraSkillTool = ToolDefinition & { dispatch: (args: ObjectJson) => Promise<Json> };
-export class RuntimeToolError extends ToolNotDispatchedError {}
+export class RuntimeToolError extends ToolNotDispatchedError {
+  /** 精确校验原因（如 SCHEMA_REQUIRED:$.asin），回传给模型用于自修正；只含字段名/类型，不含值或凭据。 */
+  readonly detail?: string;
+  constructor(code: ConstructorParameters<typeof ToolNotDispatchedError>[0], detail?: string) {
+    super(code);
+    this.detail = detail?.slice(0, 200);
+  }
+}
 const skillNames = new Set(["meta_search_skills", "meta_load_skill", "meta_list_workflows", ...skillMetaTools.map(tool => tool.name)]);
 /** Reviewed read endpoints observed in the fixed Xiyou runtime registry. Missing hints never grant arbitrary tools. */
 export const xiyouResearchReadTools = new Set(["get_asin_info", "get_asin_traffic", "get_asin_keywords", "get_asin_traffic_trends", "get_asin_keyword_traffic_trends", "get_asin_bsr_trends", "get_asin_variations"]);
@@ -90,7 +97,11 @@ export function createRuntimeTools(providers: RuntimeProvider[], options: { disc
     rejectCredentials(args);
     try { validate(tool.inputSchema, args); }
     catch (error) {
-      throw new RuntimeToolError(error instanceof Error && /SCHEMA_.*UNSUPPORTED/.test(error.message) ? "UNSUPPORTED_TOOL_SCHEMA" : "INVALID_TOOL_ARGUMENTS");
+      const detail = error instanceof Error ? error.message : "参数不符合 Schema";
+      throw new RuntimeToolError(
+        /SCHEMA_.*UNSUPPORTED/.test(detail) ? "UNSUPPORTED_TOOL_SCHEMA" : "INVALID_TOOL_ARGUMENTS",
+        detail,
+      );
     }
     let result: Json;
     if (tool.provider === "skills") {

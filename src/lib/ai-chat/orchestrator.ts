@@ -11,6 +11,8 @@ import type { ChatDataProvider } from "./data-sources";
 import { getRunStatus, recordToolCall } from "./repository";
 import { startPaidSourceMeter } from "./billing";
 import { extractSkillExecutionSections } from "@/lib/skill-body-digest";
+import { toolFailureFeedback } from "./tool-failure-feedback";
+import { RuntimeToolError } from "@/lib/lili/runtime-tools";
 
 const SYSTEM_PROTOCOL = `你是一个电商经营分析助手，只能通过受控只读工具查询数据，不能编造数字。
 工作规则：
@@ -205,9 +207,12 @@ export async function orchestrateAnswer(input: OrchestrateInput): Promise<ChatAn
           await meter?.release();
           if (error instanceof Error && (error.name === "AbortError" || error.message === "CANCELLED" || /工作区|会话/.test(error.message))) throw error;
           const code = error instanceof Error ? error.message.slice(0, 80) : "TOOL_FAILED";
+          // 参数类错误回传精确原因让模型自修正（MCP self-correction）；其余如实告知不可得。
+          const detail = error instanceof RuntimeToolError ? error.detail : undefined;
+          const feedback = toolFailureFeedback(toolName, { code, detail });
           ev = { seq, provider: runtime.describeTool(toolName).provider, tool: runtime.describeTool(toolName).tool, argsSummary, status: "error", errorCode: code, durationMs: Date.now() - started };
           history.push({ role: "assistant", content: JSON.stringify({ action: "tool", tool: toolName, arguments: action.arguments ?? {} }) });
-          history.push({ role: "tool", content: `${toolName} 调用失败：${code}。请如实告知用户该数据不可得，不要编造。` });
+          history.push({ role: "tool", content: feedback.content });
         }
         evidence.push(ev);
         await recordToolCall(scope, {
