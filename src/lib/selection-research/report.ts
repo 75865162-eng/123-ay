@@ -1,4 +1,5 @@
 import { calculateLandedCostScenario, landedCostEvidenceIds } from "./landed-cost";
+import { extractMarketData, type CompetitorRow } from "./market-data";
 import { evaluateResearchEconomics, evaluateProductScorecard } from "./economics";
 import { prepareLowStarReviews, rankReviewProblems } from "./review-evidence";
 import type { Run } from "./types";
@@ -33,6 +34,51 @@ function decisionSection(result: Run["results"][number]) {
   }, null, 2))}</pre>`;
 }
 const escape = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
+
+/** 数值格式化：缺失留空（不补 0），金额保留原始精度。 */
+function cell(value: number | null, currency?: string | null): string {
+  if (value === null) return "";
+  const prefix = currency && /^usd$/i.test(currency) ? "$" : "";
+  return escape(`${prefix}${value}`);
+}
+
+/** 从真实竞品行计算样本统计（明确标注样本，不外推全市场）。 */
+function competitorStats(rows: CompetitorRow[]): string {
+  const prices = rows.map(r => r.price).filter((v): v is number => v !== null).sort((a, b) => a - b);
+  const sales = rows.map(r => r.monthlySales).filter((v): v is number => v !== null).sort((a, b) => a - b);
+  const stars = rows.map(r => r.stars).filter((v): v is number => v !== null);
+  if (!prices.length && !sales.length) return "";
+  const median = (sorted: number[]) => sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  const parts: string[] = [];
+  if (prices.length) parts.push(`样本现价 ${prices[0]}–${prices[prices.length - 1]}（中位 ${median(prices)}）`);
+  if (sales.length) parts.push(`样本月销 ${sales[0]}–${sales[sales.length - 1]}（中位 ${median(sales)}）`);
+  if (stars.length) parts.push(`星级 ${(stars.reduce((a, b) => a + b, 0) / stars.length).toFixed(2)}`);
+  return `<p class="note">样本统计（${rows.length} 条竞品记录，仅代表本次取回样本，非全市场规模）：${escape(parts.join(" · "))}。空白单元格表示来源未提供该字段，未补 0、未编造。</p>`;
+}
+
+/** 市场明细数据表：数字直接来自 API 原始响应，不经 AI 转述，带证据锚点。 */
+function marketDataSection(run: Run): string {
+  const data = extractMarketData(run.calls);
+  if (!data.competitors.length && !data.keywords.length) return "";
+  const blocks: string[] = [];
+  for (const group of data.competitors) {
+    const rows = group.rows;
+    const hasFba = rows.some(r => r.fba !== null);
+    const hasRevenue = rows.some(r => r.monthlyRevenue !== null);
+    const hasStars = rows.some(r => r.stars !== null);
+    const sorted = [...rows].sort((a, b) => (b.monthlySales ?? -1) - (a.monthlySales ?? -1));
+    const body = sorted.map(r => `<tr><td>${escape(r.asin ?? "")}</td><td>${escape(r.brand ?? "")}</td><td>${cell(r.price, r.currency)}</td><td>${cell(r.monthlySales)}</td>${hasRevenue ? `<td>${cell(r.monthlyRevenue)}</td>` : ""}<td>${cell(r.ratings)}</td>${hasStars ? `<td>${cell(r.stars)}</td>` : ""}${hasFba ? `<td>${cell(r.fba)}</td>` : ""}<td>${escape(r.title ?? "")}</td></tr>`).join("");
+    const priceNote = group.tool.endsWith("search_products")
+      ? "价格取西柚 priceDistribution.value（该商品平均价格带），非单一 ASIN 现价；"
+      : "";
+    blocks.push(`<h3>竞品明细 · ${escape(group.tool)}（${rows.length} 条）</h3><p class="note">来源 ${escape(group.source)} · 证据 <a href="#e-${escape(group.evidenceId)}">${escape(group.evidenceId)}</a> · ${priceNote}数字直接取自原始响应，按样本月销量降序。</p>${competitorStats(rows)}<table><thead><tr><th>ASIN</th><th>品牌</th><th>现价</th><th>月销量</th>${hasRevenue ? "<th>月销额</th>" : ""}<th>评分条数</th>${hasStars ? "<th>星级</th>" : ""}${hasFba ? "<th>FBA费</th>" : ""}<th>标题</th></tr></thead><tbody>${body}</tbody></table>`);
+  }
+  for (const group of data.keywords) {
+    const body = group.rows.map(r => `<tr><td>${escape(r.keyword ?? "")}</td><td>${cell(r.weeklySearchVolume)}</td><td>${cell(r.searchFrequencyRank)}</td><td>${cell(r.competitiveDifficulty)}</td><td>${cell(r.costPerClick)}</td></tr>`).join("");
+    blocks.push(`<h3>关键词指标 · ${escape(group.tool)}</h3><p class="note">来源 ${escape(group.source)} · 证据 <a href="#e-${escape(group.evidenceId)}">${escape(group.evidenceId)}</a></p><table><thead><tr><th>关键词</th><th>周搜索量</th><th>搜索频率排名</th><th>竞争难度</th><th>CPC</th></tr></thead><tbody>${body}</tbody></table>`);
+  }
+  return `<section id="market-data"><h2>市场明细数据（原始响应结构化）</h2><p>本节表格直接由已保存的 MCP 原始响应结构化生成，数字未经 AI 转述；样本不能等同于全市场，完整响应见文末「原始请求与响应」。</p>${blocks.join("")}</section>`;
+}
 /** A static, offline, single-file report. No external assets, scripts or provider branding. */
 export function renderResearchReport(run: Run, images: { evidenceId: string; mime: "image/png" | "image/jpeg" | "image/webp"; base64: string; alt: string }[] = []): string {
   if (run.status !== "COMPLETED" || run.results.length !== 5 || !run.decisions.some((entry) => entry.decision.kind === "SELECT") || !run.decisions.some((entry) => entry.decision.kind === "CONFIRM")) throw new Error("REPORT_REQUIRES_BOTH_HUMAN_GATES");
@@ -50,7 +96,7 @@ export function renderResearchReport(run: Run, images: { evidenceId: string; mim
   const budget = budgetSummary(run);
   const maximum = Math.max(1, ...Object.values(budget).map((entry) => entry.limit));
   const chart = `<svg viewBox="0 0 600 ${Math.max(60, Object.keys(budget).length * 45)}" role="img" aria-label="各数据源预算单位使用与上限">${Object.entries(budget).map(([provider, entry], i) => `<text x="0" y="${i * 45 + 20}" font-size="12">${escape(provider)}</text><rect x="140" y="${i * 45 + 5}" width="${entry.limit / maximum * 340}" height="20" fill="#e2e8f0"/><rect x="140" y="${i * 45 + 5}" width="${Math.min(entry.committed / maximum * 340, 340)}" height="20" fill="#2563eb"/><text x="490" y="${i * 45 + 20}" font-size="12">${entry.committed} / ${entry.limit}</text>`).join("")}</svg>`;
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><title>AI 选品研究报告</title><style>body{max-width:1200px;margin:auto;padding:24px;color:#172033;font:15px/1.6 system-ui,sans-serif}nav{display:flex;flex-wrap:wrap;gap:16px;padding:12px;background:#eef2f7}table{width:100%;border-collapse:collapse;margin:16px 0}td,th{padding:10px;border:1px solid #cbd5e1;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eef2f7}section{margin:32px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}details{border:1px solid #cbd5e1;padding:12px;margin:8px 0}svg{width:100%;max-width:700px}a{color:#1d4ed8}.warning{padding:16px;background:#fff4cf}@media print{body{max-width:none;padding:0}nav{display:none}h2{break-after:avoid}details{break-inside:avoid}details::details-content{display:block}a{color:inherit}table{font-size:11px}}</style></head><body><h1>AI 选品研究报告</h1><p>审批定稿时间：${escape(approvedAt)} · 查询市场：${escape(run.marketplace)}${run.asin ? ` · 目标 ASIN：${escape(run.asin)}` : ""} · 项目：${escape(run.id)}</p><p>报告由本地选品研究引擎依据保存证据整理，AI 结论须结合原始记录审阅。</p>${run.mode === "fixture" ? '<p class="warning">离线测试报告：所有市场记录均为测试样本，不代表真实行情，不能用于采购或投资决策。</p>' : ""}<p>${escape(run.requirement)}</p><nav>${labels.map((label, i) => `<a href="#stage-${i + 1}">${i + 1}. ${label}</a>`).join("")}<a href="#evidence">原始证据</a><a href="#audit">审批与预算</a></nav>${sections}<section id="audit"><h2>调用与审批</h2>${creditSection(run)}<p>图表按各服务政策的 unit 展示已占用次数或积分 / 获批上限，不是费用金额。calls 仅表示请求次数；单次金额未知时必须查看扣费回执，不同服务的单位不能相加。使用浏览器打印功能可保存 PDF。</p>${run.budgetMode === "uncapped" ? "<p>任务调用次数不限额；规划约18–30次。研究积分1积分=¥0.01；未核实费用不计入确认实耗，商品到岸成本单独测算。</p>" : run.budgetMode === "mock_unlimited" ? `<p class="warning">${escape(researchBudgetPreview(run).message)}</p>` : chart}<pre>${escape(JSON.stringify({ preview: researchBudgetPreview(run), usage: researchUsage(run), researchCredits: researchCreditUsage(run), creditAdjustments: run.creditAdjustments ?? [], budgets: budget, policies: run.policies, decisions: run.decisions, skills: run.skills.map(({ name, sha256 }) => ({ name, sha256 })) }, null, 2))}</pre></section><section id="evidence"><h2>原始请求与响应</h2><p>数据市场：${escape(run.marketplace)}；每条记录包含查询时间、阶段、Skill、参数、原始 JSON-RPC 响应和扣费核对状态。</p>${run.calls.map((call) => `<details id="e-${escape(call.id)}"><summary>${escape(call.tool)} · ${escape(call.requestedAt)} · ${escape(call.status)}</summary><pre>${escape(JSON.stringify(call, null, 2))}</pre></details>`).join("")}</section></body></html>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><title>AI 选品研究报告</title><style>body{max-width:1200px;margin:auto;padding:24px;color:#172033;font:15px/1.6 system-ui,sans-serif}nav{display:flex;flex-wrap:wrap;gap:16px;padding:12px;background:#eef2f7}table{width:100%;border-collapse:collapse;margin:16px 0}td,th{padding:10px;border:1px solid #cbd5e1;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eef2f7}section{margin:32px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.note{color:#475569;font-size:13px}details{border:1px solid #cbd5e1;padding:12px;margin:8px 0}svg{width:100%;max-width:700px}a{color:#1d4ed8}.warning{padding:16px;background:#fff4cf}@media print{body{max-width:none;padding:0}nav{display:none}h2{break-after:avoid}details{break-inside:avoid}details::details-content{display:block}a{color:inherit}table{font-size:11px}}</style></head><body><h1>AI 选品研究报告</h1><p>审批定稿时间：${escape(approvedAt)} · 查询市场：${escape(run.marketplace)}${run.asin ? ` · 目标 ASIN：${escape(run.asin)}` : ""} · 项目：${escape(run.id)}</p><p>报告由本地选品研究引擎依据保存证据整理，AI 结论须结合原始记录审阅。</p>${run.mode === "fixture" ? '<p class="warning">离线测试报告：所有市场记录均为测试样本，不代表真实行情，不能用于采购或投资决策。</p>' : ""}<p>${escape(run.requirement)}</p><nav><a href="#market-data">市场明细数据</a>${labels.map((label, i) => `<a href="#stage-${i + 1}">${i + 1}. ${label}</a>`).join("")}<a href="#evidence">原始证据</a><a href="#audit">审批与预算</a></nav>${marketDataSection(run)}${sections}<section id="audit"><h2>调用与审批</h2>${creditSection(run)}<p>图表按各服务政策的 unit 展示已占用次数或积分 / 获批上限，不是费用金额。calls 仅表示请求次数；单次金额未知时必须查看扣费回执，不同服务的单位不能相加。使用浏览器打印功能可保存 PDF。</p>${run.budgetMode === "uncapped" ? "<p>任务调用次数不限额；规划约18–30次。研究积分1积分=¥0.01；未核实费用不计入确认实耗，商品到岸成本单独测算。</p>" : run.budgetMode === "mock_unlimited" ? `<p class="warning">${escape(researchBudgetPreview(run).message)}</p>` : chart}<pre>${escape(JSON.stringify({ preview: researchBudgetPreview(run), usage: researchUsage(run), researchCredits: researchCreditUsage(run), creditAdjustments: run.creditAdjustments ?? [], budgets: budget, policies: run.policies, decisions: run.decisions, skills: run.skills.map(({ name, sha256 }) => ({ name, sha256 })) }, null, 2))}</pre></section><section id="evidence"><h2>原始请求与响应</h2><p>数据市场：${escape(run.marketplace)}；每条记录包含查询时间、阶段、Skill、参数、原始 JSON-RPC 响应和扣费核对状态。</p>${run.calls.map((call) => `<details id="e-${escape(call.id)}"><summary>${escape(call.tool)} · ${escape(call.requestedAt)} · ${escape(call.status)}</summary><pre>${escape(JSON.stringify(call, null, 2))}</pre></details>`).join("")}</section></body></html>`;
 }
 
 
