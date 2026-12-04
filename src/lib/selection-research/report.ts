@@ -79,6 +79,52 @@ function marketDataSection(run: Run): string {
   }
   return `<section id="market-data"><h2>证据附录 · 原生市场数据（未经 AI 转述）</h2><p class="note">本节表格由服务端直接从已保存的 MCP 原始响应结构化生成，<strong>数字真实但未经大模型分析</strong>，用于支撑上方 AI 结论、便于逐项核对。样本不能等同于全市场；完整响应见文末「原始请求与响应」。</p>${blocks.join("")}</section>`;
 }
+/** 判断关键词：AI 结论里表达方向取舍/进入门槛/停止点的句子（不改写文本，仅按词筛选）。 */
+const DECISION_HINTS = /优先|候补|可选|停止|门槛|待验证|进入|不宜|建议|切入|立项|备货|值得|停止点|GO|NO_GO|NEEDS_VALIDATION|不宜直接/;
+
+/** 取 summary 的首句判断（截到第一个句号/分号，最多 200 字），作为该阶段结论先行的速览。 */
+function leadingJudgement(summary: string, max = 200): string {
+  const text = String(summary ?? "").trim();
+  if (!text) return "";
+  const match = text.match(/[^。；]+[。；]?/);
+  const first = (match?.[0] ?? text).trim();
+  return first.length > max ? `${first.slice(0, max)}…` : first;
+}
+
+/**
+ * AI 分析执行摘要（决策式编排）：把各阶段由大模型产出、含具体数字的结论重组为
+ * "结论先行 → 研究方向 → 决策与停止点 → 数字结论表"结构，对齐赛道评估式报告的阅读顺序。
+ * 纯渲染层：所有内容来自 AI 已产出的 summary/claims/candidates/verdict 文本，不编造、不改数据契约。
+ */
+export function executiveSummaryBlock(run: Run, labels: string[]): string {
+  // 1) 五阶段判断链：每阶段 summary 的首句判断，按阶段顺序。
+  const judgements = run.results.map((result, i) => {
+    const sentence = leadingJudgement(result.summary);
+    return sentence ? `<li><strong>${i + 1}. ${escape(labels[i])}</strong>：${escape(sentence)}</li>` : "";
+  }).filter(Boolean).join("");
+
+  // 2) 研究方向清单：阶段1 candidates（AI 给出的细分方向），带唯一 id。
+  const candidates = run.results[0]?.candidates ?? [];
+  const candidateRows = candidates.map((c) => `<li>${escape(c.name ?? "")}<span class="note"> · id=${escape(c.id ?? "")}</span></li>`).join("");
+
+  // 3) 决策与停止点：最终 verdict + 含判断关键词的 AI claim（observed/assumption/calculated 均可）。
+  const finalVerdict = run.results[4]?.verdict;
+  const decisions = run.results.flatMap((result, i) => result.claims
+    .filter((claim) => DECISION_HINTS.test(claim.text))
+    .map((claim) => `<li>${i + 1}. ${labels[i]}：${escape(claim.text)}${claim.evidenceIds.length ? ` <a href="#e-${escape(claim.evidenceIds[0])}">证据</a>` : ""}</li>`));
+  const decisionBlock = (finalVerdict || decisions.length)
+    ? `<h3>决策与停止点</h3>${finalVerdict ? `<p><strong>最终决策：${escape(finalVerdict)}</strong></p>` : ""}${decisions.length ? `<ul>${decisions.join("")}</ul>` : ""}`
+    : "";
+
+  // 4) 数字结论表：observed/calculated 且含真实数字的 claim，逐条附证据锚点。
+  const numericClaims = run.results.flatMap((result, i) => result.claims
+    .filter((claim) => (claim.kind === "observed" || claim.kind === "calculated") && /\d[\d,]*(\.\d+)?/.test(claim.text))
+    .map((claim) => `<tr><td>${i + 1}. ${escape(labels[i])}</td><td>${escape(claim.text)}</td><td>${claim.evidenceIds.map((id) => `<a href="#e-${escape(id)}">${escape(id)}</a>`).join("<br>")}</td></tr>`));
+
+  const hasAny = judgements || candidateRows || decisionBlock || numericClaims.length;
+  return `<section id="ai-summary"><h2>AI 分析结论（摘要）</h2><p>以下为大模型基于取回数据写出的判断，原生数据表格见文末<a href="#market-data">证据附录</a>。样本数据不代表全市场，结论须结合证据审阅。</p>${hasAny ? "" : '<p class="note">本轮 AI 未产出可提炼的结论，可能受数据完整性限制；请查看下方各阶段分析与证据附录。</p>'}${judgements ? `<h3>五阶段判断链</h3><ol>${judgements}</ol>` : ""}${candidateRows ? `<h3>研究方向</h3><ul>${candidateRows}</ul>` : ""}${decisionBlock}${numericClaims.length ? `<h3>数字结论</h3><table><thead><tr><th>阶段</th><th>AI 结论（含真实数字）</th><th>证据</th></tr></thead><tbody>${numericClaims.join("")}</tbody></table>` : '<p class="note">本轮 AI 未产出含具体数字的结论，可能受数据完整性限制；请查看下方各阶段分析与证据附录。</p>'}</section>`;
+}
+
 /** A static, offline, single-file report. No external assets, scripts or provider branding. */
 export function renderResearchReport(run: Run, images: { evidenceId: string; mime: "image/png" | "image/jpeg" | "image/webp"; base64: string; alt: string }[] = []): string {
   if (run.status !== "COMPLETED" || run.results.length !== 5 || !run.decisions.some((entry) => entry.decision.kind === "SELECT") || !run.decisions.some((entry) => entry.decision.kind === "CONFIRM")) throw new Error("REPORT_REQUIRES_BOTH_HUMAN_GATES");
@@ -92,13 +138,8 @@ export function renderResearchReport(run: Run, images: { evidenceId: string; mim
     return `<figure><img style="max-width:320px" alt="${escape(image.alt)}" src="data:${image.mime};base64,${image.base64}"><figcaption>${escape(image.alt)} · 证据 ${escape(image.evidenceId)}</figcaption></figure>`;
   }).join("");
   const labels = ["细分市场", "深度市场研究", "评论与改良机会", "关税与到岸成本", "决策与风险"];
-  // AI 执行摘要：把各阶段由大模型产出、含具体数字的 observed/calculated 结论提到报告最前，
-  // 让第一屏就是"AI 基于数据判断出了什么"，而非原生数据倾倒。数字来自 AI 结论文本，逐条带证据锚点。
-  const numericClaims = run.results.flatMap((result, i) => result.claims
-    .filter((claim) => (claim.kind === "observed" || claim.kind === "calculated") && /\d[\d,]*(\.\d+)?/.test(claim.text))
-    .map((claim) => `<tr><td>${i + 1}. ${labels[i]}</td><td>${escape(claim.text)}</td><td>${claim.evidenceIds.map((id) => `<a href="#e-${escape(id)}">${escape(id)}</a>`).join("<br>")}</td></tr>`));
-  const finalVerdict = run.results[4]?.verdict;
-  const executiveSummary = `<section id="ai-summary"><h2>AI 分析结论（摘要）</h2><p>以下为大模型基于取回数据写出的判断，每条结论附证据锚点；<strong>原生数据表格见文末证据附录</strong>。样本数据不代表全市场，结论须结合证据审阅。</p>${finalVerdict ? `<p><strong>最终决策：${escape(finalVerdict)}</strong></p>` : ""}${numericClaims.length ? `<table><thead><tr><th>阶段</th><th>AI 结论（含真实数字）</th><th>证据</th></tr></thead><tbody>${numericClaims.join("")}</tbody></table>` : '<p class="note">本轮 AI 未产出含具体数字的结论，可能受数据完整性限制；请查看下方各阶段分析与证据附录。</p>'}</section>`;
+  // AI 执行摘要：决策式编排（结论先行→研究方向→决策与停止点→数字结论），见 executiveSummaryBlock。
+  const executiveSummary = executiveSummaryBlock(run, labels);
   const sections = run.results.map((result, i) => `<section id="stage-${i + 1}"><h2>${i + 1}. ${labels[i]}</h2><p>${escape(result.summary)}</p>${result.verdict ? `<p><strong>结论：${escape(result.verdict)}</strong></p>` : ""}${i === 1 ? media : ""}${i === 2 ? reviewSection(result) : ""}${i === 4 ? decisionSection(result) : ""}${i === 3 ? landedCostSection(result) : ""}<table><thead><tr><th>结论</th><th>数据性质</th><th>公式 / 适用日期</th><th>证据</th></tr></thead><tbody>${result.claims.map((claim) => `<tr><td>${escape(claim.text)}</td><td>${escape(claim.kind)}</td><td>${escape(claim.formula)} ${escape(claim.applicableDate)} ${escape(claim.sourceUrl)}</td><td>${claim.evidenceIds.map((id) => `<a href="#e-${escape(id)}">${escape(id)}</a>`).join("<br>")}</td></tr>`).join("")}</tbody></table></section>`).join("");
   const budget = budgetSummary(run);
   const maximum = Math.max(1, ...Object.values(budget).map((entry) => entry.limit));
