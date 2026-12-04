@@ -54,6 +54,13 @@
   border-bottom: 1px solid var(--border); min-height: 44px;
 }
 .centerTitle { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+.headActions { display: flex; align-items: center; gap: 4px; }
+.copySessionBtn {
+  display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--muted); cursor: pointer; padding: 5px 9px; border-radius: 5px; font-size: 12px;
+}
+.copySessionBtn:hover:not(:disabled) { color: var(--brand); border-color: var(--brand); }
+.copySessionBtn:disabled { opacity: 0.5; cursor: not-allowed; }
 .skillBar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px;
   background: var(--surface-muted); border-bottom: 1px solid var(--border); font-size: 12px;
@@ -92,6 +99,11 @@
 .msgUser .msgText { background: var(--brand); color: #fff; border-color: transparent; }
 .msgMeta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
 .coverageTag { font-size: 11px; color: var(--muted); }
+.copyBtn {
+  display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent;
+  color: var(--muted); cursor: pointer; padding: 2px; border-radius: 4px;
+}
+.copyBtn:hover { color: var(--brand); background: var(--surface-muted); }
 .loading { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 10px 14px; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

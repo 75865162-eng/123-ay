@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, ChevronDown, ChevronRight, Database, Loader2, MessageSquarePlus, PanelRightClose, PanelRightOpen, Search, Send, Settings2, ShieldCheck, Sparkles, Square, Trash2 } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, Copy, Database, Loader2, MessageSquarePlus, PanelRightClose, PanelRightOpen, Search, Send, Settings2, ShieldCheck, Sparkles, Square, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { workspaceScopeHeaders } from "@/lib/workspace/workspace-scope-store";
@@ -46,6 +46,7 @@ export function AiChatWorkspace({ initialSkillSlug, skills, canCreate, locale }:
   const [dsLoading, setDsLoading] = useState(false);
   const [dsSaving, setDsSaving] = useState(false);
   const [dsError, setDsError] = useState("");
+  const [copiedId, setCopiedId] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const activeRunRef = useRef<string>("");
@@ -165,6 +166,26 @@ export function AiChatWorkspace({ initialSkillSlug, skills, canCreate, locale }:
     } catch { /* ignore */ }
   }, [activeId, headers]);
 
+  const copyMessage = useCallback(async (msg: Msg) => {
+    try {
+      await navigator.clipboard.writeText(msg.content);
+      setCopiedId(msg.id);
+      window.setTimeout(() => setCopiedId((current) => current === msg.id ? "" : current), 1500);
+    } catch { /* 剪贴板不可用时静默 */ }
+  }, []);
+
+  const copyConversation = useCallback(async () => {
+    if (!messages.length) return;
+    const text = messages
+      .map((m) => `${m.role === "user" ? "我" : "AI"} · ${shortTime(m.createdAt)}\n${m.content}`)
+      .join("\n\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId("__all__");
+      window.setTimeout(() => setCopiedId((current) => current === "__all__" ? "" : current), 1500);
+    } catch { /* 剪贴板不可用时静默 */ }
+  }, [messages]);
+
   const send = useCallback(async () => {
     const question = draft.trim();
     if (!question || loading || !canCreate) return;
@@ -278,9 +299,15 @@ export function AiChatWorkspace({ initialSkillSlug, skills, canCreate, locale }:
       <main className={styles.center}>
         <div className={styles.centerHead}>
           <div className={styles.centerTitle}>{selectedSkill ? <><Sparkles size={16} /> {selectedSkill.name}</> : <><Bot size={16} /> 经营分析助手</>}</div>
-          <button className={styles.iconBtn} onClick={() => setRightOpen(v => !v)} aria-label="切换分析面板" title="切换分析面板">
-            {rightOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-          </button>
+          <div className={styles.headActions}>
+            <button className={styles.copySessionBtn} onClick={() => void copyConversation()} disabled={!messages.length} title="一键复制整个会话" aria-label="一键复制整个会话">
+              {copiedId === "__all__" ? <Check size={14} /> : <Copy size={14} />}
+              {copiedId === "__all__" ? "已复制" : "复制会话"}
+            </button>
+            <button className={styles.iconBtn} onClick={() => setRightOpen(v => !v)} aria-label="切换分析面板" title="切换分析面板">
+              {rightOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+            </button>
+          </div>
         </div>
 
         <div className={styles.dsPanel}>
@@ -365,13 +392,19 @@ export function AiChatWorkspace({ initialSkillSlug, skills, canCreate, locale }:
               <div className={styles.msgRole}>{m.role === "user" ? "我" : "AI"}</div>
               <div className={styles.msgBody}>
                 <div className={styles.msgText}>{m.content}</div>
-                {m.answer && (
-                  <div className={styles.msgMeta}>
-                    <Badge tone="neutral">{m.answer.tools.length} 次查询</Badge>
-                    {m.answer.skill && <Badge tone="neutral">技能 {m.answer.skill.slug}</Badge>}
-                    {m.answer.coverage?.slice(0, 2).map((c, i) => <span key={i} className={styles.coverageTag}>{c}</span>)}
-                  </div>
-                )}
+                <div className={styles.msgMeta}>
+                  <span className={styles.coverageTag}>{shortTime(m.createdAt)}</span>
+                  <button className={styles.copyBtn} onClick={() => void copyMessage(m)} title="复制这条消息" aria-label="复制这条消息">
+                    {copiedId === m.id ? <Check size={13} /> : <Copy size={13} />}
+                  </button>
+                  {m.answer && (
+                    <>
+                      <Badge tone="neutral">{m.answer.tools.length} 次查询</Badge>
+                      {m.answer.skill && <Badge tone="neutral">技能 {m.answer.skill.slug}</Badge>}
+                      {m.answer.coverage?.slice(0, 2).map((c, i) => <span key={i} className={styles.coverageTag}>{c}</span>)}
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           ))}

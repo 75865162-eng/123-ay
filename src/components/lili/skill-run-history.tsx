@@ -7,7 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { HelpProse } from "@/components/help/help-prose";
-import { extHeaders } from "@/lib/workspace/ext-headers";
+import { extHeaders, readWorkspaceScopeId, workspaceScopeHeaders } from "@/lib/workspace/ext-headers";
 import { tx, type Locale } from "@/lib/lili/tx";
 
 type RunSummary = {
@@ -36,6 +36,9 @@ type RunDetail = RunSummary & {
 
 type HistoryResponse = { runs: RunSummary[]; page: number; pageSize: number; hasNext: boolean; persisted: boolean; message?: string; error?: string };
 
+/** 选品研究（五阶段）报告，与 SkillRun 共用 AgentExecution 表但 namespace 不同，需在技能中心单独列出。 */
+type ResearchSummary = { id: string; status: string; input: { requirement?: string }; updatedAt: string };
+
 function formatTime(value: string | null) {
   if (!value) return "—";
   const date = new Date(value);
@@ -51,6 +54,8 @@ export function SkillRunHistory({ locale }: { locale: Locale }) {
   const [hasNext, setHasNext] = useState(false);
   const [active, setActive] = useState<RunDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [researchRuns, setResearchRuns] = useState<ResearchSummary[]>([]);
+  const [researchLoading, setResearchLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -70,6 +75,18 @@ export function SkillRunHistory({ locale }: { locale: Locale }) {
   }, [page]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadResearch = useCallback(async () => {
+    setResearchLoading(true);
+    try {
+      const response = await fetch("/api/selection-research", { headers: workspaceScopeHeaders(), cache: "no-store" });
+      const data = (await response.json().catch(() => ({}))) as { runs?: ResearchSummary[] };
+      if (response.ok && Array.isArray(data.runs)) setResearchRuns(data.runs.filter((r) => r.status === "COMPLETED"));
+    } catch { /* 选品研究历史读取失败时保持空列表，不影响技能运行历史 */ }
+    finally { setResearchLoading(false); }
+  }, []);
+
+  useEffect(() => { void loadResearch(); }, [loadResearch]);
 
   const openDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -144,6 +161,44 @@ export function SkillRunHistory({ locale }: { locale: Locale }) {
             )}
           </div>
         ))}
+      </div>
+
+      {/* 选品研究五阶段报告：与技能运行共用存储底座但 namespace 不同，在此并列展示，避免用户误以为报告丢失。 */}
+      <div className="mt-5 border-t border-border pt-4">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-semibold">{tx(locale, "选品研究报告", "Selection research reports")}</h3>
+            <p className="text-xs text-muted">{tx(locale, "五阶段选品研究生成的 HTML 报告，与技能运行报告分开保存。", "HTML reports from the five-stage selection research, stored separately from skill runs.")}</p>
+          </div>
+          <button className="lili-btn-ghost" onClick={() => void loadResearch()} disabled={researchLoading}>
+            {researchLoading ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            {tx(locale, "刷新", "Refresh")}
+          </button>
+        </div>
+        {!researchLoading && researchRuns.length === 0 ? (
+          <p className="text-sm text-muted">{tx(locale, "暂无已完成的选品研究报告。", "No completed selection research reports yet.")}</p>
+        ) : null}
+        <div className="grid gap-2">
+          {researchRuns.map((research) => {
+            const ws = readWorkspaceScopeId();
+            const reportHref = `/api/selection-research/${encodeURIComponent(research.id)}/report?workspaceId=${encodeURIComponent(ws)}`;
+            const detailHref = `/agents/selection-research?runId=${encodeURIComponent(research.id)}`;
+            return (
+              <div key={research.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface-muted px-4 py-3">
+                <FileText className="h-5 w-5 shrink-0 text-brand" />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium">{research.input?.requirement || tx(locale, "选品研究", "Selection research")}</p>
+                  <p className="text-xs text-muted">{formatTime(research.updatedAt)} · {research.status}</p>
+                </div>
+                <Badge tone="info">HTML</Badge>
+                <a href={detailHref}><Button variant="ghost">{tx(locale, "回看", "Review")}</Button></a>
+                <a href={reportHref} download>
+                  <Button variant="secondary"><Download className="h-4 w-4" /> {tx(locale, "下载", "Download")}</Button>
+                </a>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {runs.length > 0 && (page > 1 || hasNext) ? (
