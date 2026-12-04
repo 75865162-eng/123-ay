@@ -92,6 +92,23 @@ function assertPolicies(policies: Record<string, ToolPolicy>, limits: Record<str
   }
   for (const limit of Object.values(limits)) if (!integer(limit)) throw new Error("INVALID_BUDGET");
 }
+/**
+ * 分析质量闸门判定：live 模式阶段1/2 若已成功取回"含真实数字"的市场数据，则 observed claim
+ * 必须至少有一条含具体业务数字且引用市场来源，防止模型只写"X返回了Y数据"的空话通过校验。
+ * 仅对 live + 取回数字证据生效；fixture 隔离样本、无成功取数、空协议响应（测试替身）、阶段3-5 均不触发。
+ */
+export function hasQuantitativeMarketClaim(run: Run, result: StageResult): boolean {
+  if (run.mode !== "live" || run.stage > 2) return true;
+  const evidence = new Map(run.calls.filter((call) => call.status === "SUCCEEDED").map((call) => [call.id, call]));
+  // 只在"确实取回了数字"时要求结论含数字：空协议响应/无数字的取数不该被判空话。
+  const hasNumericMarketData = run.calls.some((call) => call.status === "SUCCEEDED"
+    && !["erp", "skills"].includes(call.provider)
+    && /\d[\d,]*(\.\d+)?/.test(JSON.stringify(call.rawResponse ?? null)));
+  if (!hasNumericMarketData) return true;
+  return result.claims.some((claim) => claim.kind === "observed" && /\d[\d,]*(\.\d+)?/.test(claim.text)
+    && claim.evidenceIds.some((id) => { const call = evidence.get(id); return call && !["erp", "skills"].includes(call.provider); }));
+}
+
 export function budgetSummary(run: Run) {
   const providers: Record<string, { limit: number; committed: number; unknownCalls: number }> = {};
   for (const [provider, limit] of Object.entries(run.limits)) providers[provider] = { limit, committed: 0, unknownCalls: 0 };
@@ -151,6 +168,12 @@ export class ResearchEngine {
       "阶段4列归类、采购、运输、进口、到岸成本，缺少可验证现行税率只能标 assumption；阶段5给GO/NO_GO/NEEDS_VALIDATION。",
       "阶段调用规划为8–10、6–10、4–8、通常0、0–2次，合计18–30次；只是估算，不是上限或计费。优先复用证据。研究积分1积分=人民币0.01元；未知价格待核实，模型不得编造汇率或实耗。",
       "两个用户暂停节点由引擎执行，模型无权确认。价格、需求、竞争、痛点、成本、广告、FBA和风险都需说明证据或待验证项。",
+      // 分析质量闸门（正向指令）：把"取到了什么"升级为"数据说明什么"。旧指令通篇只讲合规，
+      // 模型为安全一律写"X工具返回了Y数据"的元数据描述——能通过证据校验却零业务数字，
+      // 报告成了空壳。此处明确要求结论先行 + 引用具体数字 + 给出判断，且只准用已取回的真实数字。
+      "【分析质量要求·必须遵守】你的任务不是复述取数过程，而是基于已取回的真实数据做出判断。complete 的 summary 必须结论先行：第一句直接给出本阶段判断（哪个方向优先/价格带与销量说明什么/门槛高低/是否值得进入/停止点），再用数字支撑。严格禁止以下空话：'X工具返回了Y数据''几家证据齐备''取回了价格/评分/销量'——这些是取数记录，不是分析，会被判为无效结论。",
+      "【必须写出具体数字】阶段1/2 的 observed claims 中，至少要有 2 条 text 内含从 rawResponse 读到的具体业务数字，并引用对应成功 call id：例如'代表竞品现价带 $37.59–$99.59、中位 $57.06''头部 ASIN B0GWFCNT9S 月销约 179,980、评分 4.3、评论 5413 条''关键词 expandable garden hose 周搜索量 5,643、CPC $0.68'。数字只能来自成功调用的 rawResponse，不得编造或外推为全市场；缺失字段保持未知并说明。summary 里也要带这些关键数字，而不是只说'返回了价格数据'。",
+      "【必须给出判断】每个候选方向要像赛道评估一样给出可执行判断：优先/可选/候补的排序及理由、价格带能否承载改良成本、已有头部评分构成的进入门槛、基于证据的切入假设与停止点。判断必须引用数字或明确标注为 assumption；无证据的推测一律标 assumption，不得冒充 observed。",
       'Action: {"type":"call","tool":"...","arguments":{...}} or {"type":"complete","result":{"summary":"...","claims":[{"text":"...","kind":"observed|calculated|estimated|assumption","evidenceIds":["call-id"],"formula":"optional"}],"candidates":[{"id":"...","name":"..."}],"verdict":"GO|NO_GO|NEEDS_VALIDATION"}}',
     ].join("\n") };
   }
@@ -390,6 +413,8 @@ export class ResearchEngine {
       if (run.requiredProviders.some(provider => !run.calls.some(call => call.provider === provider && call.status === "SUCCEEDED" && cited.has(call.id)))) throw new Error("REQUIRED_PROVIDER_EVIDENCE_MISSING");
     }
     if (run.stage <= 2 && !result.claims.some((claim) => claim.kind === "observed" && claim.evidenceIds.some(id => { const call = evidence.get(id); return call && !["erp", "skills"].includes(call.provider) && !["meta_load_skill", "meta_search_skills"].includes(call.tool); }))) throw new Error("MARKET_EVIDENCE_REQUIRED");
+    // 分析质量闸门：把"取到了什么"升级为"数据说明什么"。见 hasQuantitativeMarketClaim。
+    if (!hasQuantitativeMarketClaim(run, result)) throw new Error("MARKET_ANALYSIS_REQUIRES_QUANTITATIVE_CLAIM");
     if (run.stage === 3) {
       if (result.reviewEvidence !== undefined || result.reviewProblems !== undefined) {
         if (!Array.isArray(result.reviewEvidence) || !Array.isArray(result.reviewProblems)) throw new Error("INVALID_REVIEW_EVIDENCE");

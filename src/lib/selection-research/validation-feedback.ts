@@ -32,6 +32,7 @@ export const researchValidationMessages: Record<string, string> = {
   THREE_TO_FIVE_NICHES_REQUIRED: "阶段1必须给出 3 到 5 个各有唯一 id 和 name 的细分方向 candidates；不要用空数组直接 complete。先调用市场工具取得真实数据再给候选。",
   ASIN_CANDIDATE_REQUIRED: "指定 ASIN 时阶段1只能给出唯一一个 id 等于该 ASIN 的候选。",
   MARKET_EVIDENCE_REQUIRED: "阶段1/2 必须至少有一条引用了 SellerSprite 或西柚市场工具成功调用的 observed claim；仅 ERP/Skill 证据不足，先调用市场数据工具取数。",
+  MARKET_ANALYSIS_REQUIRES_QUANTITATIVE_CLAIM: "结论不合格：你只写了'X返回了Y数据'这类取数记录。请从已取回的成功响应中读出具体业务数字（现价/价格带、月销量、评分、评论数、搜索量、CPC 等），至少写 2 条含数字的 observed claim 并引用对应成功 call id，并在 summary 首句直接给出判断（哪个方向优先/价格带与销量说明什么/门槛与停止点）。数字只能来自真实响应，缺失保持未知，不得编造。",
   REQUIRED_PROVIDER_EVIDENCE_MISSING: "requiredProviders 中每个来源（erp/sellersprite/xiyou）都必须有被 claim 引用的成功调用证据；缺少的来源请先调用其工具再 complete。",
   INVALID_REVIEW_EVIDENCE: "阶段3的 reviewEvidence 和 reviewProblems 必须同时为数组。",
   REVIEW_EVIDENCE_MISSING: "reviewEvidence 每行必须引用成功的 market_get_reviews 调用且正文来自原始响应。",
