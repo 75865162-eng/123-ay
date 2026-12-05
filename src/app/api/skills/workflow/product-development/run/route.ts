@@ -123,7 +123,7 @@ export async function POST(request: Request) {
             if (!loaded) throw new Error(`SKILL_NOT_FOUND: ${args.slug}`);
             let report: StructuredReport | undefined;
             const generator = runSkill(
-              { view: loaded.view, body: loaded.body, inputs: args.inputs, aiSettings, sources, actor: user.id, dataFetcher },
+              { view: loaded.view, body: loaded.body, inputs: args.inputs, aiSettings, sources, actor: user.id, dataFetcher, aiTimeoutMs: 180_000 },
               {
                 persistReport: async (r, fileName) => {
                   report = r;

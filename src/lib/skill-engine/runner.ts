@@ -121,6 +121,8 @@ export type RunOptions = {
    * 调用方需自行校验用户已确认启用数据源与工作区权限。
    */
   dataFetcher?: SkillDataFetcher;
+  /** AI 生成报告的超时毫秒数；缺省 90s。工作流步骤取数数据多、context 大时可放宽。 */
+  aiTimeoutMs?: number;
 };
 
 /** 生成器完成后，运行方通过此回调取得结构化报告用于导出（流式事件本身不含大对象）。 */
@@ -198,7 +200,7 @@ export async function* runSkill(options: RunOptions, hooks: RunHooks): AsyncGene
   try {
     response = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
       method: "POST",
-      signal: AbortSignal.timeout(90_000),
+      signal: AbortSignal.timeout(options.aiTimeoutMs ?? 90_000),
       headers: buildAiRequestHeaders(aiSettings),
       body: JSON.stringify(requestBody),
     });
