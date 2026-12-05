@@ -15,7 +15,7 @@ type StepState = {
 };
 
 type StreamEvent =
-  | { type: "workflow"; event: { type: string; index: number; name?: string; slug?: string; asins?: string[]; digits?: number; message?: string } }
+  | { type: "workflow"; event: { type: string; index: number; name?: string; slug?: string; asins?: string[]; digits?: number; message?: string; attempt?: number } }
   | { type: "workflow_delta"; index: number; text: string }
   | { type: "fusion_start" }
   | { type: "fusion_done" }
@@ -78,6 +78,8 @@ export function ProductDevelopmentWorkflow() {
             upsert({ index: e.index, name: STEPS[e.index] ?? e.name ?? "步骤", status: "done", detail: `${e.digits ?? 0}数字${extra}` });
           } else if (e.type === "step_error") {
             upsert({ index: e.index, name: STEPS[e.index] ?? e.name ?? "步骤", status: "error", detail: e.message });
+          } else if (e.type === "retry") {
+            upsert({ index: e.index, name: STEPS[e.index] ?? e.name ?? "步骤", status: "running", detail: `第${e.attempt}次尝试 · 未取得竞品ASIN，重试取数` });
           }
         } else if (event.type === "fusion_start") {
           upsert({ index: 5, name: STEPS[5], status: "running" });

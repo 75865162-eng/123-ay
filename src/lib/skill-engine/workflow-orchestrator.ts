@@ -43,7 +43,14 @@ export type WorkflowEvent =
   | { type: "step_start"; index: number; slug: string; name: string }
   | { type: "step_done"; index: number; slug: string; name: string; asins: string[]; digits: number }
   | { type: "step_error"; index: number; slug: string; name: string; message: string }
-  | { type: "handoff"; from: string; to: string; asin: string | null; asinCount: number };
+  | { type: "handoff"; from: string; to: string; asin: string | null; asinCount: number }
+  | { type: "retry"; index: number; slug: string; attempt: number; reason: string };
+
+/**
+ * 发现步骤（niche-finder）报告成功但一个真实 ASIN 都没提取到时，追加到 brief 的强化指令。
+ * 取数模型偶发不调工具、只复述任务文字；此处把“先搜竞品 ASIN”再强调一次，属于提示强化，不编造数据。
+ */
+export const DISCOVERY_RETRY_HINT = "上一次未能从报告中取得任何真实竞品 ASIN。本次必须先用竞品/关键词搜索工具找出 3–5 个真实 ASIN 并取详情，禁止仅凭本地数据集行数或任务描述复述，禁止输出无 ASIN 的空泛结论。";
 
 export type WorkflowStepResult = {
   slug: string;
@@ -90,20 +97,39 @@ export async function runProductDevelopmentWorkflow(
   deps: {
     executeStep: StepExecutor;
     emit?: (event: WorkflowEvent) => void;
+    /** 发现步骤报告成功但 0 ASIN 时的最大尝试次数（含首次），默认 2。设为 1 关闭重试。 */
+    maxDiscoveryAttempts?: number;
   },
 ): Promise<WorkflowResult> {
   const steps: WorkflowStepResult[] = [];
   const errors: Array<{ slug: string; message: string }> = [];
   let discoveredAsins: string[] = [];
   let primaryAsin: string | null = null;
+  const discoveryAttempts = Math.max(1, deps.maxDiscoveryAttempts ?? 2);
 
   for (let index = 0; index < PRODUCT_WORKFLOW_STEPS.length; index++) {
     const step = PRODUCT_WORKFLOW_STEPS[index];
     const inputs = buildStepInputs(baseInputs, step, discoveredAsins, primaryAsin);
     deps.emit?.({ type: "step_start", index, slug: step.slug, name: step.name });
     try {
-      const execution = await deps.executeStep({ slug: step.slug, name: step.name, inputs, index });
-      const asins = extractAsins(execution.report.markdown);
+      let execution = await deps.executeStep({ slug: step.slug, name: step.name, inputs, index });
+      let asins = extractAsins(execution.report.markdown);
+
+      // 发现步骤（首步，找竞品 ASIN）若报告成功却 0 ASIN，多半是取数模型没调工具、只复述任务文字。
+      // 追加一次带强化 brief 的重试；异常不重试（硬失败不浪费），只在“成功但无 ASIN”时触发。
+      const isDiscovery = index === 0 && !step.needsAsin;
+      if (isDiscovery && asins.length === 0 && discoveryAttempts > 1) {
+        for (let attempt = 2; attempt <= discoveryAttempts; attempt++) {
+          deps.emit?.({ type: "retry", index, slug: step.slug, attempt, reason: "NO_ASIN_IN_REPORT" });
+          const retryInputs = { ...inputs, brief: [inputs.brief?.trim(), DISCOVERY_RETRY_HINT].filter(Boolean).join("；") };
+          const retryExecution = await deps.executeStep({ slug: step.slug, name: step.name, inputs: retryInputs, index });
+          const retryAsins = extractAsins(retryExecution.report.markdown);
+          // 采用 ASIN 更多的一份：重试拿到就用重试的，否则保留首份（不因重试丢失原有报告）。
+          if (retryAsins.length > asins.length) { execution = retryExecution; asins = retryAsins; }
+          if (asins.length) break;
+        }
+      }
+
       // 累积上游真实 ASIN；主 ASIN 一旦选定不再被下游回显覆盖。
       if (asins.length) {
         discoveredAsins = Array.from(new Set([...discoveredAsins, ...asins]));
