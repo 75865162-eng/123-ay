@@ -184,10 +184,18 @@ export function createSkillDataFetcher(options: {
     const primaryText = primary.slice(0, 40)
       .map(t => `- ${t.name} [${t.provider}]: ${short(t.description, 200)} 参数: ${short(JSON.stringify(t.inputSchema?.properties ?? {}), 400)}`)
       .join("\n");
-    const fallbackText = fallback.slice(0, 40).map(t => `- ${t.name} [${t.provider}]`).join("\n");
+    // 搜索/发现类工具是「无 ASIN 时先找竞品 ASIN」的前置步骤：必须给参数签名，否则模型
+    // 只看裸工具名无法判断它是关键词/竞品搜索，会退而用无关数据（如店铺商品目录）代替。
+    const isDiscoveryTool = (name: string) => /(search|find|list|discover|competitor|keyword|products|node|market)/i.test(name);
+    const fallbackText = fallback.slice(0, 40).map(t => {
+      if (isDiscoveryTool(t.name)) {
+        return `- ${t.name} [${t.provider}]: ${short(t.description, 120)} 参数: ${short(JSON.stringify(t.inputSchema?.properties ?? {}), 300)}`;
+      }
+      return `- ${t.name} [${t.provider}]`;
+    }).join("\n");
     const toolListText = [
       primaryText ? `【本技能声明的工具，优先使用，含参数签名】\n${primaryText}` : "",
-      fallbackText ? `【其他可用只读工具，仅在声明工具无法满足时按需使用，调用前先确认参数】\n${fallbackText}` : "",
+      fallbackText ? `【其他可用只读工具，仅在声明工具无法满足时按需使用，调用前先确认参数；其中搜索/发现类工具可用于先找竞品 ASIN】\n${fallbackText}` : "",
     ].filter(Boolean).join("\n");
     const system = FETCH_PROTOCOL + `\n当前时间(UTC): ${new Date().toISOString()}\n可用工具（只能从中选择）：\n${toolListText}`;
     const history: Array<{ role: string; content: string }> = [{
