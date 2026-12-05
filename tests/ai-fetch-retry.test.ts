@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isRetryableNetworkError, withFetchRetry } from "@/lib/server/ai-fetch-retry";
+import { isRetryableNetworkError, isRetryableGatewayStatus, withFetchRetry } from "@/lib/server/ai-fetch-retry";
 
 const noSleep = () => Promise.resolve();
 
@@ -72,4 +72,25 @@ test("退避按 attempt 递增", async () => {
     return 1;
   }, { attempts: 4, delayMs: 100, sleep: async (ms) => { waits.push(ms); } });
   assert.deepEqual(waits, [100, 200, 300]);
+});
+
+test("网关级瞬时状态码可重试，业务4xx/500不可重试", () => {
+  for (const s of [502, 503, 504, 524]) assert.equal(isRetryableGatewayStatus(s), true);
+  for (const s of [200, 400, 401, 403, 404, 408, 409, 429, 500, 501]) assert.equal(isRetryableGatewayStatus(s), false);
+});
+
+test("融合网关524瞬时错误重试后成功，业务4xx立即失败", async () => {
+  const gatewayRetry = (e: unknown) => e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_");
+  let calls = 0;
+  const recovered = await withFetchRetry(async () => {
+    calls++;
+    if (calls === 1) throw new Error("AI_GATEWAY_TRANSIENT_524");
+    return { ok: true, status: 200 };
+  }, { attempts: 3, sleep: noSleep, shouldRetry: gatewayRetry });
+  assert.deepEqual(recovered, { ok: true, status: 200 });
+  assert.equal(calls, 2);
+
+  // 429 限流不是网关级错误：真实分支不会为它抛 AI_GATEWAY_TRANSIENT_，
+  // 这里验证网关判定函数确实不认 429（不会把确定性限流误当瞬时故障重试）。
+  assert.equal(isRetryableGatewayStatus(429), false);
 });

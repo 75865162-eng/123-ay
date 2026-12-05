@@ -15,6 +15,15 @@ export function isRetryableNetworkError(error: unknown): boolean {
   return /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|UND_ERR|network|connect timeout/i.test(message);
 }
 
+/**
+ * 网关级瞬时 HTTP 状态码是否可安全重试。
+ * 502/503/504/524 是上游/网关瞬时故障（524=Cloudflare 源站超时），重试有机会成功；
+ * 4xx（参数/鉴权/限流）与 500（源站业务异常）不重试，避免放大确定性错误。
+ */
+export function isRetryableGatewayStatus(status: number): boolean {
+  return status === 502 || status === 503 || status === 504 || status === 524;
+}
+
 export type FetchRetryOptions = {
   /** 含首次在内的最大尝试次数，默认 3。 */
   attempts?: number;

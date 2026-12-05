@@ -13,6 +13,7 @@ import { getCurrentUserFromRequest } from "@/lib/auth/session";
 import { exportReport } from "@/lib/skill-engine/exporter";
 import { putReport } from "@/lib/skill-engine/report-store";
 import { fetchAiApi } from "@/lib/server/ai-fetch";
+import { withFetchRetry, isRetryableGatewayStatus } from "@/lib/server/ai-fetch-retry";
 import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOptions } from "@/lib/server/ai-runtime";
 import { extractChatCompletionText, extractOutputText, type ResponsesApiOutput } from "@/lib/listing-ai/client";
 import {
@@ -24,7 +25,9 @@ import { renderFusionReport } from "@/lib/skill-engine/fusion-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 900;
+// 5 步串联取数+报告约需 600-800s，融合生成 10 章 JSON 偶发撞网关超时需重试，
+// 留足余量避免平台在重试完成前砍断 SSE。
+export const maxDuration = 1200;
 
 type WrappedWorkflowEvent = { type: "workflow"; event: WorkflowEvent };
 type StreamEvent =
@@ -186,10 +189,27 @@ export async function POST(request: Request) {
           const requestBody = chat
             ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" } }
             : { ...buildResponsesRequestOptions(aiSettings), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
-          const fusionResponse = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
-            method: "POST", signal: AbortSignal.timeout(180_000),
-            headers: buildAiRequestHeaders(aiSettings), body: JSON.stringify(requestBody),
-          });
+          // 融合要生成 10 章大 JSON，源站偶发超过网关 100s 上限被 Cloudflare 断开（524）。
+          // 网络层抖动由 fetchAiApi 内部重试；此处再对网关级瞬时 5xx（含 524）做有限重试，
+          // 业务 4xx/500 仍直接失败。每次重试重建 AbortSignal，避免共用计时器。
+          const fusionResponse = await withFetchRetry(
+            async () => {
+              const res = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
+                method: "POST", signal: AbortSignal.timeout(180_000),
+                headers: buildAiRequestHeaders(aiSettings), body: JSON.stringify(requestBody),
+              });
+              if (!res.ok && isRetryableGatewayStatus(res.status)) {
+                throw new Error(`AI_GATEWAY_TRANSIENT_${res.status}`);
+              }
+              return res;
+            },
+            {
+              attempts: 3,
+              delayMs: 800,
+              shouldRetry: (e) => e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_"),
+              onRetry: (attempt, e) => console.warn(`[fusion] 网关瞬时错误，第 ${attempt} 次重试: ${e instanceof Error ? e.message : "unknown"}`),
+            },
+          );
           if (!fusionResponse.ok) throw new Error(`FUSION_AI_HTTP_${fusionResponse.status}`);
           const fusionText = extractAiText(await fusionResponse.json(), chat);
           if (!fusionText || fusionText.includes(aiSettings.apiKey)) throw new Error("FUSION_AI_UNSAFE");
