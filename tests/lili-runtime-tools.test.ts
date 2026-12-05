@@ -182,6 +182,6 @@ test("参数校验失败时 RuntimeToolError 携带精确字段原因供模型�
     await runtime.call("erp__data_query", {} as never, new AbortController().signal, schema);
   } catch (error) { caught = error; }
   assert.ok(caught instanceof RuntimeToolError, "应抛 RuntimeToolError");
-  assert.equal((caught as RuntimeToolError).code, "INVALID_TOOL_ARGUMENTS");
-  assert.match((caught as RuntimeToolError).detail ?? "", /asin/);
+  assert.equal((caught as InstanceType<typeof RuntimeToolError>).code, "INVALID_TOOL_ARGUMENTS");
+  assert.match((caught as InstanceType<typeof RuntimeToolError>).detail ?? "", /asin/);
 });
