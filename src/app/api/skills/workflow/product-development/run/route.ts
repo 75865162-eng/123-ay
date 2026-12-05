@@ -20,7 +20,7 @@ import {
   runProductDevelopmentWorkflow, PRODUCT_WORKFLOW_SLUG,
   type StepExecutor, type WorkflowEvent,
 } from "@/lib/skill-engine/workflow-orchestrator";
-import { buildFusionTask, parseFusionDocument, type FusionSource } from "@/lib/skill-engine/fusion-protocol";
+import { buildFusionTask, parseFusionDocument, planFusionBatches, mergeFusionBatches, type FusionSource } from "@/lib/skill-engine/fusion-protocol";
 import { renderFusionReport } from "@/lib/skill-engine/fusion-report";
 
 export const runtime = "nodejs";
@@ -178,42 +178,49 @@ export async function POST(request: Request) {
             markdown: s.report?.markdown ?? "NEEDS_DATA（该步骤未成功执行）",
             rows: s.report?.rows ?? [],
           }));
-          const task = buildFusionTask({
+          const chat = aiSettings.wireApi === "chat_completions";
+          // 融合分批：一次生成 10 章大 JSON 稳定超过网关 100s 上限（524，重试也救不回），
+          // 拆成每批 3 章、只注入相关步骤报告，单次输出小到能在网关窗口内完成，最后本地合并。
+          const fusionInput = {
             requirement: inputs.brief,
             marketplace: inputs.marketplace,
             primaryAsin: result.primaryAsin,
             discoveredAsins: result.discoveredAsins,
             sources: fusionSources,
-          });
-          const chat = aiSettings.wireApi === "chat_completions";
-          const requestBody = chat
-            ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" } }
-            : { ...buildResponsesRequestOptions(aiSettings), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
-          // 融合要生成 10 章大 JSON，源站偶发超过网关 100s 上限被 Cloudflare 断开（524）。
-          // 网络层抖动由 fetchAiApi 内部重试；此处再对网关级瞬时 5xx（含 524）做有限重试，
-          // 业务 4xx/500 仍直接失败。每次重试重建 AbortSignal，避免共用计时器。
-          const fusionResponse = await withFetchRetry(
-            async () => {
-              const res = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
-                method: "POST", signal: AbortSignal.timeout(180_000),
-                headers: buildAiRequestHeaders(aiSettings), body: JSON.stringify(requestBody),
-              });
-              if (!res.ok && isRetryableGatewayStatus(res.status)) {
-                throw new Error(`AI_GATEWAY_TRANSIENT_${res.status}`);
-              }
-              return res;
-            },
-            {
-              attempts: 3,
-              delayMs: 800,
-              shouldRetry: (e) => e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_"),
-              onRetry: (attempt, e) => console.warn(`[fusion] 网关瞬时错误，第 ${attempt} 次重试: ${e instanceof Error ? e.message : "unknown"}`),
-            },
-          );
-          if (!fusionResponse.ok) throw new Error(`FUSION_AI_HTTP_${fusionResponse.status}`);
-          const fusionText = extractAiText(await fusionResponse.json(), chat);
-          if (!fusionText || fusionText.includes(aiSettings.apiKey)) throw new Error("FUSION_AI_UNSAFE");
-          const doc = parseFusionDocument(fusionText);
+          };
+          const batches = planFusionBatches(3);
+          const parts: ReturnType<typeof parseFusionDocument>[] = [];
+          for (const batch of batches) {
+            const task = buildFusionTask(fusionInput, batch);
+            const requestBody = chat
+              ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" } }
+              : { ...buildResponsesRequestOptions(aiSettings), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
+            // 网络层抖动由 fetchAiApi 内部重试；对网关级瞬时 5xx（含 524）再有限重试，
+            // 业务 4xx/500 仍直接失败。每次重试重建 signal，避免共用计时器。
+            const fusionResponse = await withFetchRetry(
+              async () => {
+                const res = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
+                  method: "POST", signal: AbortSignal.timeout(180_000),
+                  headers: buildAiRequestHeaders(aiSettings), body: JSON.stringify(requestBody),
+                });
+                if (!res.ok && isRetryableGatewayStatus(res.status)) {
+                  throw new Error(`AI_GATEWAY_TRANSIENT_${res.status}`);
+                }
+                return res;
+              },
+              {
+                attempts: 3,
+                delayMs: 800,
+                shouldRetry: (e) => e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_"),
+                onRetry: (attempt, e) => console.warn(`[fusion] 批次${batch.start}-${batch.end} 网关瞬时错误，第 ${attempt} 次重试: ${e instanceof Error ? e.message : "unknown"}`),
+              },
+            );
+            if (!fusionResponse.ok) throw new Error(`FUSION_AI_HTTP_${fusionResponse.status}`);
+            const fusionText = extractAiText(await fusionResponse.json(), chat);
+            if (!fusionText || fusionText.includes(aiSettings.apiKey)) throw new Error("FUSION_AI_UNSAFE");
+            parts.push(parseFusionDocument(fusionText, batch));
+          }
+          const doc = mergeFusionBatches(parts);
           const html = renderFusionReport(doc, {
             requirement: inputs.brief, marketplace: inputs.marketplace,
             primaryAsin: result.primaryAsin, discoveredAsins: result.discoveredAsins,

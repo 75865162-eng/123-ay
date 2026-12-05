@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFusionTask, parseFusionDocument, FUSION_CHAPTERS, type FusionInput } from "@/lib/skill-engine/fusion-protocol";
+import { buildFusionTask, parseFusionDocument, planFusionBatches, mergeFusionBatches, FUSION_CHAPTERS, type FusionInput } from "@/lib/skill-engine/fusion-protocol";
 import { renderFusionReport } from "@/lib/skill-engine/fusion-report";
 
 const input: FusionInput = {
@@ -84,4 +84,51 @@ test("渲染的 HTML 分层标注 AI 结论与来源，并自动生成第11章�
   assert.match(html, /gpt-6-astra/);
   assert.match(html, /default-src 'none'/);
   assert.ok(!html.includes("<script"), "不应含脚本");
+});
+
+test("planFusionBatches 把10章切成连续不重叠的批次且完整覆盖", () => {
+  for (const max of [2, 3, 4]) {
+    const batches = planFusionBatches(max);
+    assert.equal(batches[0].start, 1);
+    assert.equal(batches[batches.length - 1].end, 10);
+    const seen = new Set<number>();
+    for (const b of batches) {
+      assert.ok(b.end >= b.start && b.end - b.start + 1 <= max);
+      for (let n = b.start; n <= b.end; n++) { assert.ok(!seen.has(n)); seen.add(n); }
+    }
+    assert.equal(seen.size, 10);
+  }
+});
+
+test("buildFusionTask 分批只列本批章节并只注入相关步骤报告", () => {
+  const batch = { start: 6, end: 8 }; // 成本/利润/评分 → 依赖步骤3(tariff)与4(selection)
+  const { system, user } = buildFusionTask(input, batch);
+  assert.match(system, /n=6\.\.8/);
+  assert.ok(!/n=1\.\.10/.test(system));
+  assert.match(user, /6\. 中国至美国到岸成本/);
+  assert.match(user, /8\. 候选方案评分与取舍/);
+  assert.ok(!/1\. 决策与使用边界/.test(user), "不应列其他批章节");
+  assert.match(user, /tariff-calculator-amazon/);
+  assert.match(user, /amazon-product-selection/);
+  assert.ok(!/amazon-niche-finder/.test(user), "不相关步骤不应注入");
+});
+
+test("分批解析校验本批章节，合并后覆盖1..10且元信息取首批", () => {
+  const batches = planFusionBatches(3);
+  const base = validDoc();
+  const parts = batches.map((b) => {
+    const part = { ...base, chapters: base.chapters.filter((c) => c.n >= b.start && c.n <= b.end) };
+    return parseFusionDocument(JSON.stringify(part), b);
+  });
+  assert.deepEqual(parts.map((p) => p.chapters.length), batches.map((b) => b.end - b.start + 1));
+  const merged = mergeFusionBatches(parts);
+  assert.equal(merged.chapters.length, 10);
+  assert.deepEqual(merged.chapters.map((c) => c.n), Array.from({ length: 10 }, (_, i) => i + 1));
+  assert.equal(merged.title, base.title);
+  assert.equal(merged.verdict, base.verdict);
+
+  // 某批缺章 → 解析失败；合并缺批 → 合并失败
+  const badPart = { ...base, chapters: base.chapters.filter((c) => c.n >= 1 && c.n <= 2) };
+  assert.throws(() => parseFusionDocument(JSON.stringify(badPart), { start: 1, end: 3 }), /FUSION_CHAPTERS_INCOMPLETE/);
+  assert.throws(() => mergeFusionBatches(parts.slice(0, -1)), /FUSION_CHAPTERS_INCOMPLETE/);
 });

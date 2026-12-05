@@ -50,14 +50,14 @@ export type FusionDocument = {
   assumptionSandbox: string[];
 };
 
-const SYSTEM = `你是电商开品文档主编。把下面 5 个分析步骤的真实报告，综合成一份可直接交给工厂/采购的开品文档。
+const SYSTEM_HEAD = `你是电商开品文档主编。把下面分析步骤的真实报告，综合成可直接交给工厂/采购的开品文档。
 铁律：
 1. 只能使用输入报告里真实出现的数字与事实；任何数字不得推算、四舍五入、补全或编造。输入里没有的写 NEEDS_DATA。
 2. 每章必须给出可执行结论，不能只是复述数据；结论要标明依据哪一步（如“据差评分析…”）。
 3. 明确区分“原生数据”（工具取回的数字）与“AI 判断”（你的结论）；成本/利润/税率等未核实的假设单列到假设沙盘，不得混入结论当事实。
 4. 样本不等于全市场；父体不代表子体；事前估算不等于实收。这些口径该出现时要写明。
-5. 不足 10 章时不要删章，缺失章节写 NEEDS_DATA 并说明缺哪一步的数据。
-6. 凡是多对象对比（竞品/候选方案/价格带/成本构成/评分/验收项），一律用 Markdown 表格呈现，不要写成罗列句；表格列要含关键数字与来源步骤。尽量让第3、4、6、7、8、9章各含至少一张表。
+5. 只输出下面列出的章节，不要多写也不要少写；缺失数据写 NEEDS_DATA 并说明缺哪一步。
+6. 凡是多对象对比（竞品/候选方案/价格带/成本构成/评分/验收项），一律用 Markdown 表格呈现，不要写成罗列句；表格列要含关键数字与来源步骤。
 输出严格是单个 JSON 对象，不要 Markdown 代码块，不要附加解释：
 {
   "title": string,
@@ -67,42 +67,70 @@ const SYSTEM = `你是电商开品文档主编。把下面 5 个分析步骤的�
     {"n": number, "title": string, "markdown": string, "dataNature": "ai_analysis"|"assumption"|"needs_data"}
   ],
   "assumptionSandbox": string[]
-}
-chapters 必须恰好包含 n=1..10 这 10 章，标题逐字用给定的章节标题。`;
+}`;
 
 function short(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) + "…[已截断，完整内容见证据附录]" : value;
 }
 
-/** 构造融合任务：把 5 步真实报告序列化为 JSON 交给 LLM 综合，并给出章节清单。 */
-export function buildFusionTask(input: FusionInput): { system: string; user: string } {
-  const chapterList = FUSION_CHAPTERS.map((c) => `${c.n}. ${c.title}`).join("\n");
-  const sourcePayload = input.sources.map((s, i) => ({
-    step: i + 1,
-    slug: s.slug,
-    name: s.name,
-    markdown: short(s.markdown, 6000),
-    rows: s.rows.slice(0, 40),
-  }));
+/** 一次融合调用覆盖的章节区间（闭区间）。分批是为控制单次输出体积，避免网关超时。 */
+export type FusionBatch = { start: number; end: number };
+
+/** 把 10 章切成若干批，每批最多 maxChapters 章。默认 3 章/批 → 4 批。 */
+export function planFusionBatches(maxChapters = 3): FusionBatch[] {
+  const batches: FusionBatch[] = [];
+  for (let start = 1; start <= FUSION_CHAPTERS.length; start += maxChapters) {
+    batches.push({ start, end: Math.min(start + maxChapters - 1, FUSION_CHAPTERS.length) });
+  }
+  return batches;
+}
+
+/**
+ * 构造融合任务：把真实报告序列化为 JSON 交给 LLM 综合。
+ * 传 batch 时只列出该批章节、只注入这些章节声明依赖的步骤报告（缩小 context 与输出体积）；
+ * 不传则覆盖全部 10 章（兼容单批调用）。
+ */
+export function buildFusionTask(input: FusionInput, batch?: FusionBatch): { system: string; user: string } {
+  const chapters = FUSION_CHAPTERS.filter((c) => (!batch || (c.n >= batch.start && c.n <= batch.end)));
+  const chapterList = chapters.map((c) => `${c.n}. ${c.title}`).join("\n");
+  // 只保留本批章节 sources 声明依赖的步骤，进一步缩小输入。
+  // FUSION_CHAPTERS.sources 是 0-based 步骤索引（0..4 对应 5 个步骤）。
+  const neededSteps = new Set<number>(chapters.flatMap((c) => [...c.sources]));
+  const sourcePayload = input.sources
+    .map((s, i) => ({ s, step: i + 1 }))
+    .filter(({ step }) => !batch || neededSteps.has(step - 1))
+    .map(({ s, step }) => ({
+      step,
+      slug: s.slug,
+      name: s.name,
+      markdown: short(s.markdown, 6000),
+      rows: s.rows.slice(0, 40),
+    }));
+  const scopeLine = batch
+    ? `=== 本次只输出第 ${batch.start}–${batch.end} 章（标题逐字一致），不要输出其他章节 ===`
+    : "=== 必须输出的 10 章（标题逐字一致；第 11 章来源与审计由系统自动生成，不要输出）===";
+  const system = batch
+    ? `${SYSTEM_HEAD}\n本次只输出 n=${batch.start}..${batch.end} 这 ${chapters.length} 章，标题逐字用给定章节标题。`
+    : `${SYSTEM_HEAD}\nchapters 必须恰好包含 n=1..10 这 10 章，标题逐字用给定的章节标题。`;
   const user = [
     `目标市场：${input.marketplace}`,
     `需求方向：${input.requirement}`,
     `主竞品 ASIN：${input.primaryAsin ?? "NEEDS_DATA（上游未发现唯一 ASIN）"}`,
     `发现的竞品 ASIN：${input.discoveredAsins.join("、") || "NEEDS_DATA"}`,
     "",
-    "=== 5 步真实报告（JSON，数字来自工具取回）===",
+    `=== ${sourcePayload.length} 步真实报告（JSON，数字来自工具取回）===`,
     JSON.stringify(sourcePayload, null, 2),
     "",
-    "=== 必须输出的 10 章（标题逐字一致；第 11 章来源与审计由系统自动生成，不要输出）===",
+    scopeLine,
     chapterList,
     "",
     "请输出融合 JSON。",
   ].join("\n");
-  return { system: SYSTEM, user };
+  return { system, user };
 }
 
-/** 严格解析 LLM 输出：章节数/标题/枚举不合规即抛错，不降级为伪造文档。 */
-export function parseFusionDocument(text: string): FusionDocument {
+/** 严格解析 LLM 输出：章节数/标题/枚举不合规即抛错，不降级为伪造文档。batch 模式下校验该批章节区间。 */
+export function parseFusionDocument(text: string, batch?: FusionBatch): FusionDocument {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start < 0 || end <= start) throw new Error("FUSION_JSON_MISSING");
@@ -119,7 +147,8 @@ export function parseFusionDocument(text: string): FusionDocument {
     throw new Error("FUSION_VERDICT_INVALID");
   }
   if (!Array.isArray(value.chapters)) throw new Error("FUSION_CHAPTERS_INVALID");
-  const allowed = new Set<string>(FUSION_CHAPTERS.map((c) => c.title));
+  const expected = FUSION_CHAPTERS.filter((c) => !batch || (c.n >= batch.start && c.n <= batch.end));
+  const allowed = new Map<string, number>(expected.map((c) => [c.title, c.n]));
   const chapters: FusionChapter[] = [];
   const seen = new Set<number>();
   for (const raw of value.chapters) {
@@ -127,7 +156,7 @@ export function parseFusionDocument(text: string): FusionDocument {
     const c = raw as Record<string, unknown>;
     const n = Number(c.n);
     const title = String(c.title ?? "").trim();
-    if (!Number.isInteger(n) || n < 1 || n > 10 || seen.has(n) || !allowed.has(title)) {
+    if (!Number.isInteger(n) || !allowed.has(title) || allowed.get(title) !== n || seen.has(n)) {
       throw new Error("FUSION_CHAPTER_INVALID");
     }
     const nature = c.dataNature;
@@ -137,7 +166,10 @@ export function parseFusionDocument(text: string): FusionDocument {
     seen.add(n);
     chapters.push({ n, title, markdown: String(c.markdown ?? "NEEDS_DATA"), dataNature: nature });
   }
-  if (chapters.length !== 10) throw new Error("FUSION_CHAPTERS_INCOMPLETE");
+  // 每批必须恰好覆盖它声明的章节集合，缺章即失败（不伪造）。
+  if (chapters.length !== expected.length || expected.some((c) => !seen.has(c.n))) {
+    throw new Error("FUSION_CHAPTERS_INCOMPLETE");
+  }
   chapters.sort((a, b) => a.n - b.n);
   const assumptionSandbox = Array.isArray(value.assumptionSandbox)
     ? value.assumptionSandbox.filter((x): x is string => typeof x === "string").slice(0, 30)
@@ -146,6 +178,32 @@ export function parseFusionDocument(text: string): FusionDocument {
     title: String(value.title ?? "开品文档").slice(0, 200),
     verdict,
     executiveSummary: String(value.executiveSummary ?? "").slice(0, 4000),
+    chapters,
+    assumptionSandbox,
+  };
+}
+
+/**
+ * 合并分批解析结果成完整 FusionDocument。
+ * 元信息（title/verdict/executiveSummary/assumptionSandbox）取第一批；章节必须覆盖 n=1..10。
+ */
+export function mergeFusionBatches(parts: FusionDocument[]): FusionDocument {
+  if (!parts.length) throw new Error("FUSION_BATCHES_EMPTY");
+  const byN = new Map<number, FusionChapter>();
+  for (const part of parts) {
+    for (const c of part.chapters) {
+      if (byN.has(c.n)) throw new Error("FUSION_CHAPTER_DUPLICATE");
+      byN.set(c.n, c);
+    }
+  }
+  const required = FUSION_CHAPTERS.map((c) => c.n);
+  if (required.some((n) => !byN.has(n))) throw new Error("FUSION_CHAPTERS_INCOMPLETE");
+  const chapters = required.map((n) => byN.get(n)!);
+  const assumptionSandbox = parts.flatMap((p) => p.assumptionSandbox).slice(0, 30);
+  return {
+    title: parts[0].title,
+    verdict: parts[0].verdict,
+    executiveSummary: parts[0].executiveSummary,
     chapters,
     assumptionSandbox,
   };
