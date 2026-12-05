@@ -18,7 +18,7 @@ export type SkillInput = {
   defaultValue?: string;
 };
 
-export type ExportFormat = "xlsx" | "docx";
+export type ExportFormat = "xlsx" | "docx" | "html";
 
 export type SkillView = {
   slug: string;

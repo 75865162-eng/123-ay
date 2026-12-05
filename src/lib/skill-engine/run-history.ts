@@ -89,6 +89,7 @@ async function ensureDefinition(organizationId: string) {
 const MIME: Record<ExportFormat, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  html: "text/html; charset=utf-8",
 };
 
 export type SaveSkillRunInput = {
@@ -304,5 +305,6 @@ export async function getSkillRunDocument(id: string, scope: SkillRunScope): Pro
   const buffer = await getStorageDriver().getBuffer(file.storageKey);
   if (file.contentHash && createHash("sha256").update(buffer).digest("hex") !== file.contentHash) throw new Error("SKILL_RUN_INTEGRITY_FAILED");
   if (typeof file.size === "number" && file.size !== buffer.length) throw new Error("SKILL_RUN_INTEGRITY_FAILED");
-  return { bytes: buffer, fileName: file.originalName, mimeType: file.mimeType ?? MIME[context.exportFormat === "xlsx" ? "xlsx" : "docx"] };
+  const exportFormat = context.exportFormat === "xlsx" || context.exportFormat === "html" ? context.exportFormat : "docx";
+  return { bytes: buffer, fileName: file.originalName, mimeType: file.mimeType ?? MIME[exportFormat] };
 }

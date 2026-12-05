@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 const CONTENT_TYPES = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  html: "text/html; charset=utf-8",
 } as const;
 
 export async function GET(

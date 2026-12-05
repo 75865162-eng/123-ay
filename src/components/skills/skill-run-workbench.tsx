@@ -10,11 +10,11 @@ import { Field, FormGrid, Input, Select } from "@/components/ui/form-controls";
 import { Dialog } from "@/components/ui/overlays";
 import { HelpProse } from "@/components/help/help-prose";
 import { extHeaders } from "@/lib/workspace/ext-headers";
-import type { SkillRunEvent, SkillRunStep, SkillView } from "@/lib/skill-engine/types";
+import type { ExportFormat, SkillRunEvent, SkillRunStep, SkillView } from "@/lib/skill-engine/types";
 
 type Props = { skill: SkillView };
 
-type DownloadInfo = { downloadId: string; fileName: string; exportFormat: "xlsx" | "docx"; historyId: string | null };
+type DownloadInfo = { downloadId: string; fileName: string; exportFormat: ExportFormat; historyId: string | null };
 
 export function SkillRunWorkbench({ skill }: Props) {
   const [values, setValues] = useState<Record<string, string>>(() => {

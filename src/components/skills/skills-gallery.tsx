@@ -27,6 +27,13 @@ export function SkillsGallery({ skills, categories }: Props) {
 
   return (
     <div className="space-y-[var(--gap-section)]">
+      <Link href="/skills/workflow/product-development" className="lili-card flex flex-wrap items-center justify-between gap-3 border-brand p-4 hover:bg-surface-muted">
+        <span className="space-y-1">
+          <span className="flex items-center gap-2 font-semibold"><Sparkles aria-hidden className="h-4 w-4 text-brand" />开品文档工作流（5 步串联 · 11 章成文）</span>
+          <span className="block text-sm text-muted">从一个方向到工厂清单：自动找竞品 ASIN 并传给下游，5 份真实报告综合成 11 章开品文档。含来源审计与原生数据附录。</span>
+        </span>
+        <span className="inline-flex items-center gap-1 text-sm font-semibold text-brand">立即使用 <ArrowRight aria-hidden className="h-4 w-4" /></span>
+      </Link>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[240px] flex-1">
           <Search aria-hidden className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />

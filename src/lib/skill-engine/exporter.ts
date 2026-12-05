@@ -130,7 +130,7 @@ export async function exportReport(
   report: StructuredReport,
   fileName: string,
 ): Promise<Uint8Array> {
-  return format === "xlsx"
-    ? exportExcel(report, fileName)
-    : exportWord(report, fileName);
+  if (format === "xlsx") return exportExcel(report, fileName);
+  if (format === "html") return new TextEncoder().encode(report.markdown);
+  return exportWord(report, fileName);
 }
