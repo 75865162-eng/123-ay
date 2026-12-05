@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { fetch as undiciFetch, ProxyAgent, type BodyInit, type HeadersInit } from "undici";
+import { withFetchRetry } from "./ai-fetch-retry";
 
 let cachedProxyUrl: string | null | undefined;
 let cachedDispatcher: ProxyAgent | undefined;
@@ -77,11 +78,23 @@ function normalizeJsonFormatBody(url: string, body: BodyInit | undefined): BodyI
 
 export async function fetchAiApi(url: string, init: AiFetchInit): Promise<AiFetchResponse> {
   try {
-    return await undiciFetch(url, {
-      ...init,
-      body: normalizeJsonFormatBody(url, init.body),
-      dispatcher: getDispatcher(),
-    });
+    // 跨境链路到 AI 供应商偶发瞬时网络抖动（undici "fetch failed"），一次失败即放弃
+    // 会让取数/报告生成凭空失败。这里对网络层错误做有限重试，成功路径行为不变。
+    return await withFetchRetry(
+      () => undiciFetch(url, {
+        ...init,
+        body: normalizeJsonFormatBody(url, init.body),
+        dispatcher: getDispatcher(),
+      }),
+      {
+        attempts: 3,
+        delayMs: 300,
+        signal: init.signal,
+        onRetry: (attempt, error) => {
+          console.warn(`[ai-fetch] 网络错误，第 ${attempt} 次重试: ${error instanceof Error ? error.message.slice(0, 80) : "unknown"}`);
+        },
+      },
+    );
   } catch (error) {
     if (error instanceof Error && error.message === "fetch failed") {
       const proxyUrl = getSystemProxyUrl();
