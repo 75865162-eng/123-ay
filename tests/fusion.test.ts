@@ -51,14 +51,20 @@ test("校验通过的融合文档被正确解析与排序", () => {
   assert.equal(doc.assumptionSandbox.length, 1);
 });
 
-test("章节缺章/标题错/枚举非法时抛错，不伪造", () => {
+test("章节缺章/非法n/枚举非法时抛错；LLM改写标题被规范化为系统标题", () => {
   const bad = validDoc();
   bad.chapters = bad.chapters.slice(0, 9);
   assert.throws(() => parseFusionDocument(JSON.stringify(bad)), /FUSION_CHAPTERS_INCOMPLETE/);
 
   const bad2 = validDoc();
-  (bad2.chapters[0] as { title: string }).title = "随便编的章";
+  (bad2.chapters[0] as { n: number }).n = 99;
   assert.throws(() => parseFusionDocument(JSON.stringify(bad2)), /FUSION_CHAPTER_INVALID/);
+
+  // 标题是系统定义的固定章节名，LLM 改写措辞不应导致整份报告失败，按 n 规范化覆盖。
+  const rewritten = validDoc();
+  (rewritten.chapters[0] as { title: string }).title = "随便编的章";
+  const normalized = parseFusionDocument(JSON.stringify(rewritten));
+  assert.equal(normalized.chapters[0].title, FUSION_CHAPTERS[0].title);
 
   const bad3 = validDoc();
   (bad3.chapters[0] as { dataNature: string }).dataNature = "fabricated";

@@ -224,15 +224,15 @@ export function parseFusionDocument(text: string, batch?: FusionBatch): FusionDo
   }
   if (!Array.isArray(value.chapters)) throw new Error("FUSION_CHAPTERS_INVALID");
   const expected = FUSION_CHAPTERS.filter((c) => !batch || (c.n >= batch.start && c.n <= batch.end));
-  const allowed = new Map<string, number>(expected.map((c) => [c.title, c.n]));
   const chapters: FusionChapter[] = [];
   const seen = new Set<number>();
   for (const raw of value.chapters) {
     if (!raw || typeof raw !== "object") throw new Error("FUSION_CHAPTER_INVALID");
     const c = raw as Record<string, unknown>;
     const n = Number(c.n);
-    const title = String(c.title ?? "").trim();
-    if (!Number.isInteger(n) || !allowed.has(title) || allowed.get(title) !== n || seen.has(n)) {
+    // 只按 n 匹配章节；title 是系统定义的固定章节名，用 FUSION_CHAPTERS 的值覆盖，
+    // 不逐字校验 LLM 回显的 title（极简 system 下 LLM 常改写标题措辞，逐字校验过脆且无质量收益）。
+    if (!Number.isInteger(n) || !expected.some((e) => e.n === n) || seen.has(n)) {
       throw new Error("FUSION_CHAPTER_INVALID");
     }
     const nature = c.dataNature;
@@ -240,7 +240,8 @@ export function parseFusionDocument(text: string, batch?: FusionBatch): FusionDo
       throw new Error("FUSION_NATURE_INVALID");
     }
     seen.add(n);
-    chapters.push({ n, title, markdown: String(c.markdown ?? "NEEDS_DATA"), dataNature: nature });
+    const canonicalTitle = expected.find((e) => e.n === n)!.title;
+    chapters.push({ n, title: canonicalTitle, markdown: String(c.markdown ?? "NEEDS_DATA"), dataNature: nature });
   }
   // 每批必须恰好覆盖它声明的章节集合，缺章即失败（不伪造）。
   if (chapters.length !== expected.length || expected.some((c) => !seen.has(c.n))) {
