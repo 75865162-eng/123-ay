@@ -201,14 +201,17 @@ export async function POST(request: Request) {
             discoveredAsins: finalDiscoveredAsins,
             sources: fusionSources,
           };
-          // 每批 2 章：单次输出更小，稳在网关 100s 窗口内（3 章时偶发 524）。
-          const batches = planFusionBatches(2);
+          // 用 medium 推理强度做汇总（见下方 requestBody 的 reasoning 覆盖）后，
+          // 恢复每批 3 章：减少调用次数、降低总时长；xhigh 是 524 的真正根因。
+          const batches = planFusionBatches(3);
           const parts: ReturnType<typeof parseFusionDocument>[] = [];
           for (const batch of batches) {
             const task = buildFusionTask(fusionInput, batch);
+            // 融合是结构化汇总任务，用 medium 推理强度：xhigh 思考链会撑爆网关 100s 窗口导致 524。
+            // 单 skill 报告生成仍用默认 xhigh，不受影响。
             const requestBody = chat
-              ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" } }
-              : { ...buildResponsesRequestOptions(aiSettings), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
+              ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" }, reasoning: { effort: "medium" } }
+              : { ...buildResponsesRequestOptions(aiSettings, { reasoningEffort: "medium" }), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
             // 网络层抖动由 fetchAiApi 内部重试；对网关级瞬时 5xx（含 524）再有限重试，
             // 业务 4xx/500 仍直接失败。每次重试重建 signal，避免共用计时器。
             const fusionResponse = await withFetchRetry(

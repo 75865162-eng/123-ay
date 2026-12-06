@@ -114,12 +114,16 @@ export function buildAiRequestHeaders(settings: Pick<AiModelSettings, "apiKey" |
 
 export function buildResponsesRequestOptions(
   settings: Pick<AiModelSettings, "baseUrl" | "provider" | "model">,
+  options?: { reasoningEffort?: "low" | "medium" | "high" | "xhigh" },
 ) {
   const isTogoGpt55 =
     settings.baseUrl.includes("api.togoapi.com") && settings.model === "gpt-5.5";
+  // 允许调用方按任务降档推理强度：汇总类任务（如融合文档）用 medium 避免 xhigh 思考链
+  // 撑爆网关 100s 窗口导致 524；不传则维持原有 xhigh 默认，不影响其他调用点。
+  const effort = options?.reasoningEffort ?? "xhigh";
 
   return {
     store: false,
-    ...(isTogoGpt55 ? { reasoning: { effort: "xhigh" as const } } : {}),
+    ...(isTogoGpt55 ? { reasoning: { effort } } : {}),
   };
 }
