@@ -111,8 +111,8 @@ export function buildFactSheet(sources: FusionSource[], onlySteps?: Set<number>)
       if (!seen.has(key)) { seen.add(key); items.push(s); }
     }
     if (items.length) {
-      // 每步最多 24 条：足够摆出关键真实数据，又不至于让核对清单本身成为超时诱因。
-      blocks.push(`[步骤${step + 1} ${source.name}] ${items.slice(0, 24).join("；")}`);
+      // 每步最多 12 条：摆出关键真实数据即可，控制 prompt 体积给网关 100s 窗口留余量。
+      blocks.push(`[步骤${step + 1} ${source.name}] ${items.slice(0, 12).join("；")}`);
     }
   });
   return blocks.join("\n");

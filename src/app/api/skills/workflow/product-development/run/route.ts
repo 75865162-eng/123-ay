@@ -27,7 +27,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // 5 步串联取数+报告约需 600-800s，融合生成 10 章 JSON 偶发撞网关超时需重试，
 // 留足余量避免平台在重试完成前砍断 SSE。
-export const maxDuration = 1200;
+export const maxDuration = 1500;
 
 type WrappedWorkflowEvent = { type: "workflow"; event: WorkflowEvent };
 type StreamEvent =
@@ -201,9 +201,9 @@ export async function POST(request: Request) {
             discoveredAsins: finalDiscoveredAsins,
             sources: fusionSources,
           };
-          // 用 medium 推理强度做汇总（见下方 requestBody 的 reasoning 覆盖）后，
-          // 恢复每批 3 章：减少调用次数、降低总时长；xhigh 是 524 的真正根因。
-          const batches = planFusionBatches(3);
+          // 每批 1 章：实测复杂指令下 gpt-6-astra 生成 3 章稳定 >100s 撞 Cloudflare 524，
+          // 单章（含表格/假设推演指令）实测 85-93s 且真实 prompt 更小（只注入依赖步骤），留足网关余量。
+          const batches = planFusionBatches(1);
           const parts: ReturnType<typeof parseFusionDocument>[] = [];
           for (const batch of batches) {
             const task = buildFusionTask(fusionInput, batch);
