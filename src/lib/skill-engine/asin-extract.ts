@@ -36,3 +36,33 @@ export function pickPrimaryAsin(text: string): string | null {
     (frequency.get(asin) ?? 0) > (frequency.get(best) ?? 0) ? asin : best,
   );
 }
+
+/**
+ * 从一份 StructuredReport 提取 ASIN：同时扫 markdown 正文和结构化 rows 的所有单元格。
+ *
+ * 背景（实测踩坑）：niche-finder / product-research 的竞品 ASIN 常只出现在 rows 的商品明细表里，
+ * markdown 正文改写为“已获取5个ASIN详情”这类描述、不含 ASIN 字面量。旧链路只扫 markdown，
+ * 导致编排器全程 discoveredAsins=[]、primaryAsin=null，报告头部写 NEEDS_DATA，
+ * 而下游 4 步也拿不到 ASIN 聚焦——尽管报告里明明有 12 个真实 ASIN。此处补齐 rows 扫描。
+ */
+export type AsinReportLike = {
+  markdown: string;
+  rows?: Array<Record<string, string | number | null>>;
+};
+
+function asinSearchText(report: AsinReportLike): string {
+  const cells = (report.rows ?? []).flatMap((row) =>
+    Object.values(row).map((value) => (value == null ? "" : String(value))),
+  );
+  return [String(report.markdown ?? ""), ...cells].join("\n");
+}
+
+/** 从报告的 markdown + rows 提取全部唯一 ASIN（保持首次出现顺序）。 */
+export function extractAsinsFromReport(report: AsinReportLike): string[] {
+  return extractAsins(asinSearchText(report));
+}
+
+/** 从报告的 markdown + rows 选主 ASIN（出现频次最高，平局取首次）。 */
+export function pickPrimaryAsinFromReport(report: AsinReportLike): string | null {
+  return pickPrimaryAsin(asinSearchText(report));
+}

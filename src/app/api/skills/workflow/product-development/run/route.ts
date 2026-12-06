@@ -178,14 +178,27 @@ export async function POST(request: Request) {
             markdown: s.report?.markdown ?? "NEEDS_DATA（该步骤未成功执行）",
             rows: s.report?.rows ?? [],
           }));
+          // 兜底：编排器历史链路可能漏传 ASIN（报告 ASIN 只在 rows、markdown 只写“已获取N个详情”）。
+          // 这里从最终报告 rows + markdown 再汇总一次，确保融合 prompt 与头部显示真实 ASIN，而非 NEEDS_DATA。
+          const { extractAsinsFromReport, pickPrimaryAsinFromReport } = await import("@/lib/skill-engine/asin-extract");
+          const resolvedAsins = Array.from(new Set(result.steps.flatMap((s) =>
+            s.report ? extractAsinsFromReport(s.report) : [],
+          )));
+          const finalDiscoveredAsins = resolvedAsins.length ? resolvedAsins : result.discoveredAsins;
+          // 主 ASIN：优先编排器选出的；否则取报告里出现频次最高的；再否则取汇总列表首个。
+          const primaryFromReports = result.steps
+            .filter((s) => s.report)
+            .map((s) => pickPrimaryAsinFromReport(s.report!))
+            .find((a): a is string => Boolean(a)) ?? null;
+          const finalPrimaryAsin = result.primaryAsin ?? primaryFromReports ?? resolvedAsins[0] ?? null;
           const chat = aiSettings.wireApi === "chat_completions";
           // 融合分批：一次生成 10 章大 JSON 稳定超过网关 100s 上限（524，重试也救不回），
           // 拆成每批 3 章、只注入相关步骤报告，单次输出小到能在网关窗口内完成，最后本地合并。
           const fusionInput = {
             requirement: inputs.brief,
             marketplace: inputs.marketplace,
-            primaryAsin: result.primaryAsin,
-            discoveredAsins: result.discoveredAsins,
+            primaryAsin: finalPrimaryAsin,
+            discoveredAsins: finalDiscoveredAsins,
             sources: fusionSources,
           };
           const batches = planFusionBatches(3);
@@ -223,7 +236,7 @@ export async function POST(request: Request) {
           const doc = mergeFusionBatches(parts);
           const html = renderFusionReport(doc, {
             requirement: inputs.brief, marketplace: inputs.marketplace,
-            primaryAsin: result.primaryAsin, discoveredAsins: result.discoveredAsins,
+            primaryAsin: finalPrimaryAsin, discoveredAsins: finalDiscoveredAsins,
             sources: fusionSources, historyIds: workflowHistoryIds.filter(Boolean), model: aiSettings.model,
             generatedAt: new Date().toISOString(), workflowErrors: result.errors,
           });

@@ -51,13 +51,16 @@ export type FusionDocument = {
 };
 
 const SYSTEM_HEAD = `你是电商开品文档主编。把下面分析步骤的真实报告，综合成可直接交给工厂/采购的开品文档。
-铁律：
-1. 只能使用输入报告里真实出现的数字与事实；任何数字不得推算、四舍五入、补全或编造。输入里没有的写 NEEDS_DATA。
-2. 每章必须给出可执行结论，不能只是复述数据；结论要标明依据哪一步（如“据差评分析…”）。
-3. 明确区分“原生数据”（工具取回的数字）与“AI 判断”（你的结论）；成本/利润/税率等未核实的假设单列到假设沙盘，不得混入结论当事实。
-4. 样本不等于全市场；父体不代表子体；事前估算不等于实收。这些口径该出现时要写明。
-5. 只输出下面列出的章节，不要多写也不要少写；缺失数据写 NEEDS_DATA 并说明缺哪一步。
-6. 凡是多对象对比（竞品/候选方案/价格带/成本构成/评分/验收项），一律用 Markdown 表格呈现，不要写成罗列句；表格列要含关键数字与来源步骤。
+输入里有两类信息：【真实数据】=工具取回、已在“真实数据核对清单”和各步报告 rows/markdown 里出现的数字与事实；【缺失项】=输入确实完全没有的信息。
+
+铁律（按优先级从高到低）：
+1. 【真实数据必须全部用上】核对清单与各步报告里出现的每一个数字与事实（ASIN、价格、评分、评论量、销量、搜索量、关键词、日期、尺寸、份额等），都要在相关章节原样引用。对这些数据写 NEEDS_DATA 是严重错误，等于把已取回的证据丢掉。
+2. 【能推演就给数字，不许空表刷屏】成本、利润、到岸价、规格阈值这类输入没有精确值、但可由行业经验合理情景推演的项目，必须给出带明确数字的情景推演表：逐项给具体数字并标注“假设推演”（如采购价、头程、关税、平台佣金、FBA配送、广告、退货损耗、目标利润率），据此算出到岸成本、成本红线与盈亏平衡。禁止整张表只写 NEEDS_DATA。假设数字同时汇总进 assumptionSandbox，并明确标注“假设推演，非工具取回事实、非工厂报价”。
+3. 【空壳字段直接删】纯行政性、对开品无决策价值的字段（付费调用次数/费用、店铺归属NS/TK、确切起止日期与时区等）若输入没有，直接删掉该字段或整行，不要写 NEEDS_DATA 占位、不要为它单独建表。
+4. 【不冒充事实】假设推演必须醒目标注，不得写成工具取回的真实数据；真实样本不等于全市场，父体不代表子体，事前估算不等于实收，页面宣称不等于实测容量。这些口径该出现时要写明。
+5. 【可执行结论】每章必须给出可执行结论，标明依据哪一步（如“据差评分析…”），不能只是复述数据。多对象对比（竞品/候选方案/价格带/成本构成/评分/验收项）一律用 Markdown 表格呈现，列要含关键数字与来源步骤。
+6. 【章节范围】只输出本次要求输出的章节，标题逐字一致。只有确实无任何可写内容、也不适合推演的极少数章节，才用一句 NEEDS_DATA 说明缺哪一步；不要用它填满表格。
+
 输出严格是单个 JSON 对象，不要 Markdown 代码块，不要附加解释：
 {
   "title": string,
@@ -71,6 +74,45 @@ const SYSTEM_HEAD = `你是电商开品文档主编。把下面分析步骤的�
 
 function short(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) + "…[已截断，完整内容见证据附录]" : value;
+}
+
+/**
+ * 真实数据核对清单：从各步报告的结构化 rows + markdown 里抽出真实出现的数字/字段，
+ * 直接摆到 LLM 面前，避免它“看不见就用 NEEDS_DATA 占位”。
+ *
+ * 只做提取、不推算、不补全：值是报告里真实出现的字符串/数字，原样带来源步骤输出。
+ * rows 优先（结构化最可靠），markdown 只补 rows 没覆盖到的含数字句子（去重）。
+ */
+export function buildFactSheet(sources: FusionSource[], onlySteps?: Set<number>): string {
+  const blocks: string[] = [];
+  sources.forEach((source, idx) => {
+    const step = idx; // 0-based，与 FUSION_CHAPTERS.sources 一致
+    if (onlySteps && !onlySteps.has(step)) return;
+    const items: string[] = [];
+    const seen = new Set<string>();
+    // 1) 结构化 rows：逐行把含数字的字段列为 "字段=值"，命中价/评分/评论/销量/ searched 等关键字段优先。
+    for (const row of source.rows) {
+      for (const [key, value] of Object.entries(row)) {
+        if (value == null || value === "") continue;
+        const str = String(value);
+        if (!/\d/.test(str)) continue;
+        const line = `${key}=${str}`;
+        if (!seen.has(line)) { seen.add(line); items.push(line); }
+      }
+    }
+    // 2) markdown：补 rows 未覆盖的、含数字的关键句（价格/评分/评论/销量/搜索量/月份/ASIN）。
+    for (const sentence of source.markdown.split(/[\n。；;]/)) {
+      const s = sentence.trim();
+      if (s.length < 6 || s.length > 160 || !/\d/.test(s)) continue;
+      if (!/(ASIN|价格|价|评分|评论|销量|搜索量|购买量|供需比| \%|USD|\$|英寸|支|月份|B0[A-Z0-9])/i.test(s)) continue;
+      const key = s.slice(0, 80);
+      if (!seen.has(key)) { seen.add(key); items.push(s); }
+    }
+    if (items.length) {
+      blocks.push(`[步骤${step + 1} ${source.name}] ${items.slice(0, 60).join("；")}`);
+    }
+  });
+  return blocks.join("\n");
 }
 
 /** 一次融合调用覆盖的章节区间（闭区间）。分批是为控制单次输出体积，避免网关超时。 */
@@ -112,11 +154,20 @@ export function buildFusionTask(input: FusionInput, batch?: FusionBatch): { syst
   const system = batch
     ? `${SYSTEM_HEAD}\n本次只输出 n=${batch.start}..${batch.end} 这 ${chapters.length} 章，标题逐字用给定章节标题。`
     : `${SYSTEM_HEAD}\nchapters 必须恰好包含 n=1..10 这 10 章，标题逐字用给定的章节标题。`;
+  // 真实数据核对清单：把工具取回的数字直接摆到 LLM 面前，切断“看不见→NEEDS_DATA”的惯性。
+  // 关键：ASIN 清单即使编排器漏传（history bug），也从各步 rows 里补齐，确保正文/头部有真实 ASIN。
+  const factSheet = buildFactSheet(input.sources, batch ? neededSteps : undefined);
+  const asinsFromRows = Array.from(new Set(input.sources.flatMap((s) =>
+    s.rows.flatMap((row) => Object.values(row).map((v) => (v == null ? "" : String(v)))).flatMap((v) => v.match(/B0[A-Z0-9]{8}/g) ?? []),
+  )));
   const user = [
     `目标市场：${input.marketplace}`,
     `需求方向：${input.requirement}`,
-    `主竞品 ASIN：${input.primaryAsin ?? "NEEDS_DATA（上游未发现唯一 ASIN）"}`,
-    `发现的竞品 ASIN：${input.discoveredAsins.join("、") || "NEEDS_DATA"}`,
+    `主竞品 ASIN：${input.primaryAsin ?? (asinsFromRows[0] ?? "NEEDS_DATA（上游未发现唯一 ASIN）")}`,
+    `发现的竞品 ASIN：${(input.discoveredAsins.length ? input.discoveredAsins : asinsFromRows).join("、") || "NEEDS_DATA"}`,
+    "",
+    "=== 真实数据核对清单（工具取回的事实，必须原样引用，禁止对这些数据写 NEEDS_DATA）===",
+    factSheet || "（本批依赖步骤未提供结构化数字，以报告原文为准）",
     "",
     `=== ${sourcePayload.length} 步真实报告（JSON，数字来自工具取回）===`,
     JSON.stringify(sourcePayload, null, 2),

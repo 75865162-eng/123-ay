@@ -7,7 +7,7 @@
  *
  * 数据纪律：ASIN 只从上游报告真实文本提取；没有就写 NEEDS_DATA 策略，绝不编造。
  */
-import { extractAsins, pickPrimaryAsin } from "./asin-extract";
+import { extractAsinsFromReport, pickPrimaryAsinFromReport } from "./asin-extract";
 import type { StructuredReport } from "./types";
 
 export const PRODUCT_WORKFLOW_SLUG = "product-development";
@@ -113,7 +113,9 @@ export async function runProductDevelopmentWorkflow(
     deps.emit?.({ type: "step_start", index, slug: step.slug, name: step.name });
     try {
       let execution = await deps.executeStep({ slug: step.slug, name: step.name, inputs, index });
-      let asins = extractAsins(execution.report.markdown);
+      // 修复：ASIN 常在 rows 商品明细表里、markdown 正文只有“已获取5个ASIN详情”的改写，
+      // 旧链路只扫 markdown 导致全程 0 ASIN（头部 NEEDS_DATA、下游失去聚焦）。现扫 markdown+rows。
+      let asins = extractAsinsFromReport(execution.report);
 
       // 发现步骤（首步，找竞品 ASIN）若报告成功却 0 ASIN，多半是取数模型没调工具、只复述任务文字。
       // 追加一次带强化 brief 的重试；异常不重试（硬失败不浪费），只在“成功但无 ASIN”时触发。
@@ -123,7 +125,7 @@ export async function runProductDevelopmentWorkflow(
           deps.emit?.({ type: "retry", index, slug: step.slug, attempt, reason: "NO_ASIN_IN_REPORT" });
           const retryInputs = { ...inputs, brief: [inputs.brief?.trim(), DISCOVERY_RETRY_HINT].filter(Boolean).join("；") };
           const retryExecution = await deps.executeStep({ slug: step.slug, name: step.name, inputs: retryInputs, index });
-          const retryAsins = extractAsins(retryExecution.report.markdown);
+          const retryAsins = extractAsinsFromReport(retryExecution.report);
           // 采用 ASIN 更多的一份：重试拿到就用重试的，否则保留首份（不因重试丢失原有报告）。
           if (retryAsins.length > asins.length) { execution = retryExecution; asins = retryAsins; }
           if (asins.length) break;
@@ -133,7 +135,7 @@ export async function runProductDevelopmentWorkflow(
       // 累积上游真实 ASIN；主 ASIN 一旦选定不再被下游回显覆盖。
       if (asins.length) {
         discoveredAsins = Array.from(new Set([...discoveredAsins, ...asins]));
-        if (!primaryAsin) primaryAsin = pickPrimaryAsin(execution.report.markdown);
+        if (!primaryAsin) primaryAsin = pickPrimaryAsinFromReport(execution.report);
       }
       const digits = (execution.report.markdown.match(/[0-9]/g) ?? []).length;
       steps.push({ slug: step.slug, name: step.name, inputs, report: execution.report, downloadId: execution.downloadId, historyId: execution.historyId, asins });

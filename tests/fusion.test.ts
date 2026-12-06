@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFusionTask, parseFusionDocument, planFusionBatches, mergeFusionBatches, FUSION_CHAPTERS, type FusionInput } from "@/lib/skill-engine/fusion-protocol";
+import { buildFusionTask, buildFactSheet, parseFusionDocument, planFusionBatches, mergeFusionBatches, FUSION_CHAPTERS, type FusionInput } from "@/lib/skill-engine/fusion-protocol";
 import { renderFusionReport } from "@/lib/skill-engine/fusion-report";
 
 const input: FusionInput = {
@@ -30,7 +30,10 @@ function validDoc() {
 test("融合任务把 5 步真实报告 JSON 交给 LLM 并给章节清单", () => {
   const { system, user } = buildFusionTask(input);
   assert.match(system, /NEEDS_DATA/);
-  assert.match(system, /不得推算/);
+  assert.match(system, /真实数据必须全部用上/);
+  assert.match(system, /能推演就给数字/);
+  assert.match(system, /空壳字段直接删/);
+  assert.match(user, /真实数据核对清单/);
   assert.match(user, /B00IEPFDLO/);
   assert.match(user, /三管腰挂箭袋/);
   assert.match(user, /Easton B00IEPFDLO \$24\.72/);
@@ -111,6 +114,32 @@ test("buildFusionTask 分批只列本批章节并只注入相关步骤报告", (
   assert.match(user, /tariff-calculator-amazon/);
   assert.match(user, /amazon-product-selection/);
   assert.ok(!/amazon-niche-finder/.test(user), "不相关步骤不应注入");
+});
+
+test("真实数据核对清单从 rows + markdown 提取数字与ASIN，禁止空字段占位", () => {
+  const rich: FusionInput = {
+    ...input,
+    sources: [
+      { slug: "s0", name: "市场", markdown: "hip quiver 搜索量2235，平均评分4.5；archery quiver 搜索量3955。", rows: [] },
+      { slug: "s1", name: "竞品", markdown: "已获取多个ASIN详情。", rows: [
+        { asin: "B09CQ7DGD8", price: 22.99, rating: 4.7, reviews: 392 },
+        { asin: "B0CWV1DSWM", price: "24.99 USD", rating: 4.9, monthly_sales: 259 },
+      ] },
+      ...input.sources.slice(2),
+    ],
+  };
+  const sheet = buildFactSheet(rich.sources);
+  assert.match(sheet, /搜索量2235/);
+  assert.match(sheet, /搜索量3955/);
+  assert.match(sheet, /asin=B09CQ7DGD8/);
+  assert.match(sheet, /price=22\.99/);
+  assert.match(sheet, /rating=4\.7/);
+  assert.match(sheet, /reviews=392/);
+  assert.match(sheet, /monthly_sales=259/);
+  // 只注入指定步骤时，其他步骤的事实不出现
+  const only = buildFactSheet(rich.sources, new Set([1]));
+  assert.match(only, /asin=B09CQ7DGD8/);
+  assert.ok(!/搜索量2235/.test(only));
 });
 
 test("分批解析校验本批章节，合并后覆盖1..10且元信息取首批", () => {

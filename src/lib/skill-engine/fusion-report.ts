@@ -77,7 +77,7 @@ export function renderFusionReport(doc: FusionDocument, meta: FusionReportMeta):
 
   const assumptionHtml = doc.assumptionSandbox.length
     ? `<ol>${doc.assumptionSandbox.map((a) => `<li>${inline(a)}</li>`).join("")}</ol>`
-    : '<p class="note">本轮未显式记录假设沙盘；成本/利润/税率等未核实项请以各章 NEEDS_DATA 标注为准。</p>';
+    : '<p class="note">本轮成本/利润等情景推演已并入相关章节表格（“假设推演”标注），未单列沙盘条目；这些数字是推演值，不是工厂报价或工具取回的事实。</p>';
 
   const auditRows = meta.historyIds.map((h) =>
     `<tr><td>${escape(h.name)}</td><td>${h.id ? escape(h.id) : "NEEDS_DATA（历史未落库）"}</td></tr>`,
