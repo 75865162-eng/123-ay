@@ -86,6 +86,9 @@ const QUALITY_TAIL = [
   "4. 纯行政性空壳字段（付费调用次数/店铺归属/确切日期时区等）直接删，不要写 NEEDS_DATA 占位。",
   "5. 每章给可执行结论，标明依据哪一步；假设不得冒充事实。",
   "6. 只输出本次要求的章节，标题逐字一致。",
+  "7. 输出严格单个 JSON 对象（不要代码块/解释），结构：",
+  '{"title":字符串,"verdict":"GO"|"NO_GO"|"NEEDS_VALIDATION"(三选一,必须严格用此英文枚举值),"executiveSummary":字符串,"chapters":[{"n":数字,"title":字符串,"markdown":字符串,"dataNature":"ai_analysis"|"assumption"|"needs_data"}],"assumptionSandbox":[字符串]}',
+  "verdict 字段必须且只能是 GO / NO_GO / NEEDS_VALIDATION 三者之一，不要输出中文或别的值。",
 ].join("\n");
 
 function short(value: string, max: number): string {
