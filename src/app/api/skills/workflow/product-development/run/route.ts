@@ -201,7 +201,8 @@ export async function POST(request: Request) {
             discoveredAsins: finalDiscoveredAsins,
             sources: fusionSources,
           };
-          const batches = planFusionBatches(3);
+          // 每批 2 章：单次输出更小，稳在网关 100s 窗口内（3 章时偶发 524）。
+          const batches = planFusionBatches(2);
           const parts: ReturnType<typeof parseFusionDocument>[] = [];
           for (const batch of batches) {
             const task = buildFusionTask(fusionInput, batch);

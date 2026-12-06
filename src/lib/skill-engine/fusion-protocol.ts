@@ -90,10 +90,12 @@ export function buildFactSheet(sources: FusionSource[], onlySteps?: Set<number>)
     if (onlySteps && !onlySteps.has(step)) return;
     const items: string[] = [];
     const seen = new Set<string>();
-    // 1) 结构化 rows：逐行把含数字的字段列为 "字段=值"，命中价/评分/评论/销量/ searched 等关键字段优先。
+    // 1) 结构化 rows：只取对开品有决策价值的关键字段（价/评分/评论/销量/搜索量/BSR/份额等），
+    //    不做全字段倾倒——低价值字段会放大 prompt、拖慢生成、诱发网关超时。
+    const KEY_FIELD = /(asin|price|rating|review|sales|search|volume|keyword|bsr|rank|share|score|price|价|评分|评论|销量|搜索|月销|份额|排名)/i;
     for (const row of source.rows) {
       for (const [key, value] of Object.entries(row)) {
-        if (value == null || value === "") continue;
+        if (value == null || value === "" || !KEY_FIELD.test(key)) continue;
         const str = String(value);
         if (!/\d/.test(str)) continue;
         const line = `${key}=${str}`;
@@ -109,7 +111,8 @@ export function buildFactSheet(sources: FusionSource[], onlySteps?: Set<number>)
       if (!seen.has(key)) { seen.add(key); items.push(s); }
     }
     if (items.length) {
-      blocks.push(`[步骤${step + 1} ${source.name}] ${items.slice(0, 60).join("；")}`);
+      // 每步最多 24 条：足够摆出关键真实数据，又不至于让核对清单本身成为超时诱因。
+      blocks.push(`[步骤${step + 1} ${source.name}] ${items.slice(0, 24).join("；")}`);
     }
   });
   return blocks.join("\n");
