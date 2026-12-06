@@ -72,6 +72,22 @@ const SYSTEM_HEAD = `你是电商开品文档主编。把下面分析步骤的�
   "assumptionSandbox": string[]
 }`;
 
+/**
+ * 分批融合的 system 必须极简：实测 gpt-6-astra 在 system 里放长铁律会触发超长思考链，
+ * 稳定超 Cloudflare 100s 网关窗口（524）；同样的质量指令放到 user 末尾则 60-70s 完成且保质量。
+ * 故 batch 模式用极简 system + QUALITY_TAIL 放 user 末尾。单批（兼容路径）仍用完整 SYSTEM_HEAD。
+ */
+const BATCH_SYSTEM_MIN = `你是电商开品文档主编。综合真实报告输出严格JSON。输出json。`;
+const QUALITY_TAIL = [
+  "要求：",
+  "1. 核对清单里的真实数字逐项原样引用，禁止对它们写 NEEDS_DATA。",
+  "2. 成本/利润/到岸价/规格阈值类用带明确数字的情景推演表（标注“假设推演，非工具取回事实、非工厂报价”），并汇入 assumptionSandbox；禁止整表只写 NEEDS_DATA。",
+  "3. 竞品/价格带/评分/成本构成等多对象对比用 Markdown 表格，列含关键数字与来源步骤。",
+  "4. 纯行政性空壳字段（付费调用次数/店铺归属/确切日期时区等）直接删，不要写 NEEDS_DATA 占位。",
+  "5. 每章给可执行结论，标明依据哪一步；假设不得冒充事实。",
+  "6. 只输出本次要求的章节，标题逐字一致。",
+].join("\n");
+
 function short(value: string, max: number): string {
   return value.length > max ? value.slice(0, max) + "…[已截断，完整内容见证据附录]" : value;
 }
@@ -154,8 +170,10 @@ export function buildFusionTask(input: FusionInput, batch?: FusionBatch): { syst
   const scopeLine = batch
     ? `=== 本次只输出第 ${batch.start}–${batch.end} 章（标题逐字一致），不要输出其他章节 ===`
     : "=== 必须输出的 10 章（标题逐字一致；第 11 章来源与审计由系统自动生成，不要输出）===";
+  // batch 模式：system 极简（避免长 system 触发超长思考链导致网关 524），
+  // 完整质量铁律改放 user 末尾（实测同等指令放 user 时 60-70s 完成且保留表格/数据质量）。
   const system = batch
-    ? `${SYSTEM_HEAD}\n本次只输出 n=${batch.start}..${batch.end} 这 ${chapters.length} 章，标题逐字用给定章节标题。`
+    ? BATCH_SYSTEM_MIN
     : `${SYSTEM_HEAD}\nchapters 必须恰好包含 n=1..10 这 10 章，标题逐字用给定的章节标题。`;
   // 真实数据核对清单：把工具取回的数字直接摆到 LLM 面前，切断“看不见→NEEDS_DATA”的惯性。
   // 关键：ASIN 清单即使编排器漏传（history bug），也从各步 rows 里补齐，确保正文/头部有真实 ASIN。
@@ -178,6 +196,7 @@ export function buildFusionTask(input: FusionInput, batch?: FusionBatch): { syst
     scopeLine,
     chapterList,
     "",
+    ...(batch ? [QUALITY_TAIL, ""] : []),
     "请输出融合 JSON。",
   ].join("\n");
   return { system, user };

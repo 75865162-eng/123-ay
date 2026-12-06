@@ -106,8 +106,10 @@ test("planFusionBatches 把10章切成连续不重叠的批次且完整覆盖", 
 test("buildFusionTask 分批只列本批章节并只注入相关步骤报告", () => {
   const batch = { start: 6, end: 8 }; // 成本/利润/评分 → 依赖步骤3(tariff)与4(selection)
   const { system, user } = buildFusionTask(input, batch);
-  assert.match(system, /n=6\.\.8/);
-  assert.ok(!/n=1\.\.10/.test(system));
+  // batch 模式 system 极简（避免长 system 触发网关 524），章节范围与质量铁律都在 user 里。
+  assert.ok(system.length < 120, "batch system 必须极简");
+  assert.match(user, /第 6–8 章/);
+  assert.match(user, /核对清单里的真实数字逐项原样引用/);
   assert.match(user, /6\. 中国至美国到岸成本/);
   assert.match(user, /8\. 候选方案评分与取舍/);
   assert.ok(!/1\. 决策与使用边界/.test(user), "不应列其他批章节");
