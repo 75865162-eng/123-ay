@@ -13,7 +13,7 @@ import { getCurrentUserFromRequest } from "@/lib/auth/session";
 import { exportReport } from "@/lib/skill-engine/exporter";
 import { putReport } from "@/lib/skill-engine/report-store";
 import { fetchAiApi } from "@/lib/server/ai-fetch";
-import { withFetchRetry, isRetryableGatewayStatus } from "@/lib/server/ai-fetch-retry";
+import { withFetchRetry, isRetryableGatewayStatus, isRetryableNetworkError } from "@/lib/server/ai-fetch-retry";
 import { buildAiRequestHeaders, buildAiTextEndpoint, buildResponsesRequestOptions } from "@/lib/server/ai-runtime";
 import { extractChatCompletionText, extractOutputText, type ResponsesApiOutput } from "@/lib/listing-ai/client";
 import {
@@ -204,16 +204,13 @@ export async function POST(request: Request) {
           // 每批 1 章：实测复杂指令下 gpt-6-astra 生成 3 章稳定 >100s 撞 Cloudflare 524，
           // 单章（含表格/假设推演指令）实测 85-93s 且真实 prompt 更小（只注入依赖步骤），留足网关余量。
           const batches = planFusionBatches(1);
-          const parts: ReturnType<typeof parseFusionDocument>[] = [];
-          for (const batch of batches) {
+          // 每章串行曾导致 10 批累计超 maxDuration；服务器端实测 3 路并发单章 50-56s 稳定完成，
+          //故按 3 路并发池调度，结果按批次顺序归并。偶发并发 fetch failed 由重试兜底。
+          const runBatch = async (batch: (typeof batches)[number]) => {
             const task = buildFusionTask(fusionInput, batch);
-            // 融合是结构化汇总任务，用 medium 推理强度：xhigh 思考链会撑爆网关 100s 窗口导致 524。
-            // 单 skill 报告生成仍用默认 xhigh，不受影响。
             const requestBody = chat
               ? { model: aiSettings.model, messages: [{ role: "system", content: task.system }, { role: "user", content: task.user }], response_format: { type: "json_object" }, reasoning: { effort: "medium" } }
               : { ...buildResponsesRequestOptions(aiSettings, { reasoningEffort: "medium" }), model: aiSettings.model, instructions: task.system, input: task.user, text: { format: { type: "json_object" } } };
-            // 网络层抖动由 fetchAiApi 内部重试；对网关级瞬时 5xx（含 524）再有限重试，
-            // 业务 4xx/500 仍直接失败。每次重试重建 signal，避免共用计时器。
             const fusionResponse = await withFetchRetry(
               async () => {
                 const res = await fetchAiApi(buildAiTextEndpoint(aiSettings), {
@@ -226,16 +223,23 @@ export async function POST(request: Request) {
                 return res;
               },
               {
-                attempts: 3,
+                attempts: 4,
                 delayMs: 800,
-                shouldRetry: (e) => e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_"),
-                onRetry: (attempt, e) => console.warn(`[fusion] 批次${batch.start}-${batch.end} 网关瞬时错误，第 ${attempt} 次重试: ${e instanceof Error ? e.message : "unknown"}`),
+                shouldRetry: (e) => (e instanceof Error && e.message.startsWith("AI_GATEWAY_TRANSIENT_")) || isRetryableNetworkError(e),
+                onRetry: (attempt, e) => console.warn(`[fusion] 批次${batch.start}-${batch.end} 瞬时错误，第 ${attempt} 次重试: ${e instanceof Error ? e.message : "unknown"}`),
               },
             );
             if (!fusionResponse.ok) throw new Error(`FUSION_AI_HTTP_${fusionResponse.status}`);
             const fusionText = extractAiText(await fusionResponse.json(), chat);
             if (!fusionText || fusionText.includes(aiSettings.apiKey)) throw new Error("FUSION_AI_UNSAFE");
-            parts.push(parseFusionDocument(fusionText, batch));
+            return parseFusionDocument(fusionText, batch);
+          };
+          const CONCURRENCY = 3;
+          const parts: ReturnType<typeof parseFusionDocument>[] = new Array(batches.length);
+          for (let i = 0; i < batches.length; i += CONCURRENCY) {
+            const slice = batches.slice(i, i + CONCURRENCY);
+            const results = await Promise.all(slice.map((b, j) => runBatch(b).then((r) => ({ i: i + j, r }))));
+            for (const { i: idx, r } of results) parts[idx] = r;
           }
           const doc = mergeFusionBatches(parts);
           const html = renderFusionReport(doc, {
