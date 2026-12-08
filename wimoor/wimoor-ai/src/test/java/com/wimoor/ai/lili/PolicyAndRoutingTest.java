@@ -24,10 +24,9 @@ class PolicyAndRoutingTest {
     }
 
     @Test
-    void approvalInstructionsAreLocalized() {
-        assertTrue(ApprovalPolicy.INSTRUCTIONS_ZH.contains("审批统一在 Codex 对话中完成"));
-        assertTrue(ApprovalPolicy.INSTRUCTIONS_EN.contains("All Lili approvals happen in Codex chat"));
-        assertNotEquals(ApprovalPolicy.INSTRUCTIONS_ZH, ApprovalPolicy.INSTRUCTIONS_EN);
+    void approvalPolicyHasNoInjectedInstructions() {
+        assertThrows(NoSuchFieldException.class, () -> ApprovalPolicy.class.getField("INSTRUCTIONS_ZH"));
+        assertThrows(NoSuchFieldException.class, () -> ApprovalPolicy.class.getField("INSTRUCTIONS_EN"));
     }
 
     @Test

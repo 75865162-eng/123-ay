@@ -1,4 +1,4 @@
-import { liliApprovalPolicy, liliApprovalInstructionsZh, liliApprovalInstructionsEn } from "./approval-policy";
+import { liliApprovalPolicy } from "./approval-policy";
 import rawSkills from "@/data/lili/skills.json";
 import rawTaxonomy from "@/data/lili/taxonomy.json";
 import rawTools from "@/data/lili/tools.json";
@@ -46,8 +46,8 @@ export function listSkills(): CatalogSkill[] {
       slug: skill.slug, nameZh: skill.zh, nameEn, category: tax?.cat ?? skill.cat,
       summaryZh: skill.zhSum, summaryEn, stepsZh: skill.stepsZh, stepsEn: skill.stepsEn,
       approvalPolicy: liliApprovalPolicy, tools: skill.tools, featured: tax?.featured ?? false, isNew: tax?.isNew ?? false,
-      promptZh: [`使用粒粒lili技能 ${skill.slug}。`, skill.zhSum, "", "按这个顺序做：", ...skill.stepsZh.map((step, i) => `${i + 1}. ${step}`), "", liliApprovalInstructionsZh].join("\n"),
-      promptEn: [`Use the 粒粒lili skill ${skill.slug}.`, summaryEn, "", "Do it in this order:", ...skill.stepsEn.map((step, i) => `${i + 1}. ${step}`), "", liliApprovalInstructionsEn].join("\n"),
+      promptZh: [`使用粒粒lili技能 ${skill.slug}。`, skill.zhSum, "", "按这个顺序做：", ...skill.stepsZh.map((step, i) => `${i + 1}. ${step}`)].join("\n"),
+      promptEn: [`Use the 粒粒lili skill ${skill.slug}.`, summaryEn, "", "Do it in this order:", ...skill.stepsEn.map((step, i) => `${i + 1}. ${step}`)].join("\n"),
     };
   }).sort((a, b) => (taxonomy[a.slug]?.sort ?? 500) - (taxonomy[b.slug]?.sort ?? 500) || a.nameEn.localeCompare(b.nameEn));
 }
@@ -84,8 +84,8 @@ export function listWorkflows(): CatalogWorkflow[] {
     if (!en) throw new Error("LILI_CATALOG_WORKFLOW_TRANSLATION_MISSING");
     return {
       slug: en.slug, index: item.index, category: en.category, titleZh: item.title, titleEn: en.titleEn,
-      summaryZh: item.summary, summaryEn: en.summaryEn, approvalPolicy: liliApprovalPolicy, promptZh: item.prompt + "\n\n" + liliApprovalInstructionsZh,
-      promptEn: ["Use 粒粒lili and follow this order:", ...en.steps.map((step, i) => `${i + 1}. ${step}`), "", en.close, "", liliApprovalInstructionsEn].join("\n"),
+      summaryZh: item.summary, summaryEn: en.summaryEn, approvalPolicy: liliApprovalPolicy, promptZh: item.prompt,
+      promptEn: ["Use 粒粒lili and follow this order:", ...en.steps.map((step, i) => `${i + 1}. ${step}`), "", en.close].join("\n"),
       steps: item.steps.map((zh, i) => ({ n: i + 1, zh, en: en.steps[i] ?? zh, skill: zh.match(/(?:用|Use)\s+([a-z0-9-]+)/)?.[1] ?? en.steps[i]?.match(/(?:用|Use)\s+([a-z0-9-]+)/)?.[1] ?? null })),
     };
   });

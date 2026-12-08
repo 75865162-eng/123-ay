@@ -29,8 +29,8 @@ class CatalogTest {
         Catalog.CatalogSkill first = skills.get(0);
         assertNotNull(first.slug);
         assertTrue(first.promptZh.contains("使用粒粒lili技能 " + first.slug));
-        assertTrue(first.promptZh.contains(ApprovalPolicy.INSTRUCTIONS_ZH));
-        assertTrue(first.promptEn.contains(ApprovalPolicy.INSTRUCTIONS_EN));
+        assertFalse(first.promptZh.contains("审批统一在 Codex 对话中完成"));
+        assertFalse(first.promptEn.contains("All Lili approvals happen in Codex chat"));
     }
 
     @Test
@@ -67,8 +67,8 @@ class CatalogTest {
         for (Catalog.CatalogWorkflow w : Catalog.listWorkflows()) {
             assertTrue(w.index >= 1 && w.index <= 13);
             assertNotNull(w.slug);
-            assertTrue(w.promptZh.contains(ApprovalPolicy.INSTRUCTIONS_ZH));
-            assertTrue(w.promptEn.contains(ApprovalPolicy.INSTRUCTIONS_EN));
+            assertFalse(w.promptZh.contains("审批统一在 Codex 对话中完成"));
+            assertFalse(w.promptEn.contains("All Lili approvals happen in Codex chat"));
             assertFalse(w.steps.isEmpty());
             for (Catalog.WorkflowStep s : w.steps) assertEquals(s.n, w.steps.indexOf(s) + 1);
         }

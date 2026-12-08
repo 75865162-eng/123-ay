@@ -128,11 +128,9 @@ public final class Catalog {
             StringBuilder pZh = new StringBuilder();
             pZh.append("使用粒粒lili技能 ").append(slug).append("。\n").append(skill.get("zhSum")).append("\n\n按这个顺序做：\n");
             for (int i = 0; i < stepsZh.size(); i++) pZh.append(i + 1).append(". ").append(stepsZh.get(i)).append('\n');
-            pZh.append('\n').append(ApprovalPolicy.INSTRUCTIONS_ZH);
             StringBuilder pEn = new StringBuilder();
             pEn.append("Use the 粒粒lili skill ").append(slug).append(".\n").append(summaryEn).append("\n\nDo it in this order:\n");
             for (int i = 0; i < stepsEn.size(); i++) pEn.append(i + 1).append(". ").append(stepsEn.get(i)).append('\n');
-            pEn.append('\n').append(ApprovalPolicy.INSTRUCTIONS_EN);
             boolean featured = t != null && Boolean.TRUE.equals(t.get("featured"));
             boolean isNew = t != null && Boolean.TRUE.equals(t.get("isNew"));
             skills.add(new CatalogSkill(slug, JsonSupport.str(skill.get("zh")), nameEn, category,
@@ -215,11 +213,11 @@ public final class Catalog {
             }
             StringBuilder pEn = new StringBuilder("Use 粒粒lili and follow this order:\n");
             for (int i = 0; i < enSteps.size(); i++) pEn.append(i + 1).append(". ").append(enSteps.get(i)).append('\n');
-            pEn.append('\n').append(JsonSupport.str(en.get("close"))).append("\n\n").append(ApprovalPolicy.INSTRUCTIONS_EN);
+            pEn.append('\n').append(JsonSupport.str(en.get("close")));
             workflows.add(new CatalogWorkflow(JsonSupport.str(en.get("slug")), ((Number) index).intValue(),
                 JsonSupport.str(en.get("category")), JsonSupport.str(zh.get("title")), JsonSupport.str(en.get("titleEn")),
                 JsonSupport.str(zh.get("summary")), JsonSupport.str(en.get("summaryEn")),
-                JsonSupport.str(zh.get("prompt")) + "\n\n" + ApprovalPolicy.INSTRUCTIONS_ZH,
+                JsonSupport.str(zh.get("prompt")),
                 pEn.toString(), steps));
         }
         return workflows;

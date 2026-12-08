@@ -4,11 +4,10 @@ import { listSkills, listWorkflows } from "@/lib/lili/catalog";
 import { executeSyncChat, syncSourcesWithinScope, type SyncChatPreview } from "@/lib/lili/sync-chat-tools";
 import { runCatalogTool } from "@/lib/lili/tool-execution";
 
-test("every shipped skill and workflow uses single-task Codex chat approval without rewriting SOP bodies", () => {
+test("shipped skill and workflow prompts carry no injected approval policy body", () => {
  for (const entry of [...listSkills(),...listWorkflows()]) {
-  assert.match(entry.promptZh,/审批统一在 Codex 对话中完成/);
-  assert.match(entry.promptEn,/All Lili approvals happen in Codex chat/);
-  assert.match(entry.promptZh,/不重复索要批准/);
+  assert.doesNotMatch(entry.promptZh,/审批统一在 Codex 对话中完成|不重复索要批准/);
+  assert.doesNotMatch(entry.promptEn,/All Lili approvals happen in Codex chat/);
  }
  assert.equal(listWorkflows().length,13);
 });
