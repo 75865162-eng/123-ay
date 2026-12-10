@@ -57,3 +57,10 @@ test("自定义列允许启用默认隐藏的费用列", () => {
   assert.ok(/knownRef\.current\.includes\(key\)/.test(hook), "白名单必须包含全量列，而非仅默认可见列");
   assert.ok(/useColumnPreferences\(page\.id, defaultColumnKeys, page\.columns\.map/.test(ui), "必须传入全量列键");
 });
+
+test("只统计已结算/排除零值勾选立即生效，写入 URL 与查询", () => {
+  const ui = read("src/components/sellfox/replica/replica-workbench.tsx");
+  assert.ok(/item\.id === "hideZero"\) \{ applyNow\(/.test(ui), "hideZero 必须立即应用");
+  assert.ok(/item\.id === "onlySettle"\) \{ applyNow\(/.test(ui), "onlySettle 必须立即应用");
+  assert.ok(!/item\.id === "onlySettle"\) \{ patchDraft\(/.test(ui), "不得只改草稿不生效");
+});

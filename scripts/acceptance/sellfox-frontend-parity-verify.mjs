@@ -254,9 +254,10 @@ try {
     await page.locator('select[aria-label="原币种"]:visible').first().selectOption("USD");
     await waitParam("currency", "USD");
     await waitTable();
-    const rowText = compact(await page.locator("table tbody tr:visible").first().innerText());
-    currencyOk = q(page.url()).currency === "USD" && /US\$|\$/.test(rowText);
-    currencyDetail = `URL currency=${q(page.url()).currency}，首行金额=${/US\$|\$/.test(rowText)}`;
+    const rowText = await page.locator("table tbody tr:visible").first().innerText();
+    const hasUsd = /US\$|\$/.test(rowText);
+    currencyOk = q(page.url()).currency === "USD" && hasUsd;
+    currencyDetail = `URL currency=${q(page.url()).currency}，首行金额=${hasUsd}，样例=${compact(rowText).slice(-80)}`;
   } catch (e) { currencyDetail = String(e).slice(0, 180); }
   rec("筛选完整度", "币种筛选", currencyOk, currencyDetail);
 

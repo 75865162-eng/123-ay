@@ -1053,8 +1053,8 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
             const checked = item.id === "aggregate"
               ? true
               : item.id === "parentAsin" ? applied.dimension === "parentAsin"
-              : item.id === "hideZero" ? draft.hideZero
-              : item.id === "onlySettle" ? draft.onlySettle
+              : item.id === "hideZero" ? applied.hideZero
+              : item.id === "onlySettle" ? applied.onlySettle
               : Boolean(localChecks[item.id]);
             return (
               <label key={item.id} className={missingToggle ? "sf-check sf-check-muted" : "sf-check"} title={item.reason ?? item.label}>
@@ -1063,8 +1063,8 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
                   checked={checked}
                   onChange={(event) => {
                     if (item.id === "parentAsin") { setDimension(event.target.checked ? "parentAsin" : "msku"); return; }
-                    if (item.id === "hideZero") { patchDraft({ hideZero: event.target.checked }); return; }
-                    if (item.id === "onlySettle") { patchDraft({ onlySettle: event.target.checked }); return; }
+                    if (item.id === "hideZero") { applyNow({ hideZero: event.target.checked }); return; }
+                    if (item.id === "onlySettle") { applyNow({ onlySettle: event.target.checked }); return; }
                     // 按ASIN汇总：真实展示层聚合（当前页），不造数、不新增请求。
                     if (item.id === "groupAsin") {
                       setLocalChecks((current) => ({ ...current, groupAsin: event.target.checked }));
