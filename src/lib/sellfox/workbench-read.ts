@@ -417,16 +417,8 @@ async function loadWorkbench(domain: WorkbenchDomain, query: SellfoxBrowseQuery,
   const memberPairs = (row: Row): unknown[][] => crossStore && Array.isArray(row.stockMembers)
     ? row.stockMembers
     : (Array.isArray(row.members) ? row.members : [row.msku]).map(msku => [row.storeId, msku]);
-  // 销售利润「分析」弹窗逐日真实数据：在 stockMembers 被删除前，用同一批成员从快照取日序列。
-  // 只在性能域、且需要趋势时执行；缺日保留 null，不造数。
-  if (domain === "performance" && rows.length) {
-    const trendFrom = query.from || query.to || query.reportDate;
-    const trendTo = query.to || query.from || query.reportDate;
-    if (trendFrom && trendTo) {
-      const { attachPerformanceDaily } = await import("./performance-trend");
-      await attachPerformanceDaily(rows, scope, { from: trendFrom, to: trendTo });
-    }
-  }
+  // 销售利润「分析」逐日数据已改为弹窗按需单取（/api/sellfox/performance/trend）。
+  // 列表不再为每行附带 6 份日序列：冷查询体积与服务端峰值内存都显著下降。
   const stores = [...new Set(rows.flatMap(row => memberPairs(row).flatMap(([storeId]) => storeId == null ? [] : [String(storeId)])))];
   const mskus = [...new Set(rows.flatMap(row => Array.isArray(row.members) ? row.members.map(String) : row.msku ? [String(row.msku)] : []))];
   const inventory = stores.length ? await prisma.$queryRaw<Row[]>(Prisma.sql`SELECT "storeId",msku,CASE WHEN count(quantity)=count(*) THEN sum(quantity)::float END AS fulfillable,CASE WHEN count("totalInventory")=count(*) THEN sum("totalInventory")::float END AS "totalInventory",max("capturedAt") AS "inventoryCapturedAt" FROM sellfox_inventory_current i WHERE ${scoped("i", scope)} AND "storeId" IN (${Prisma.join(stores)}) AND msku IN (${Prisma.join(mskus.length ? mskus : ["\u0001"])}) GROUP BY "storeId",msku`) : [];

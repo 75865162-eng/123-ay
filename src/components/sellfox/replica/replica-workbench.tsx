@@ -392,6 +392,10 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   // 销售利润分析弹窗：日/周/月粒度 + 指标切换（默认销售额）。
   const [trendGrain, setTrendGrain] = useState<TrendGrain>("day");
   const [trendField, setTrendField] = useState("saleRevenue");
+  // 销售利润逐日数据按需单取：列表不再附带日序列；弹窗打开时才按当前行成员请求一次。
+  const [trendData, setTrendData] = useState<Row | null>(null);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const trendAbort = useRef<AbortController | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<"csv" | "xlsx">("csv");
   const defaultColumnKeys = useMemo(() => page.columns.filter((column) => column.defaultVisible !== false).map((column) => column.key), [page.columns]);
@@ -699,6 +703,49 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     const next = applied.sortBy === key ? (applied.sortOrder === "desc" ? "asc" : "desc") : "desc";
     setDraft((current) => ({ ...current, sortBy: key, sortOrder: next, page: 1 }));
     setApplied((current) => ({ ...current, sortBy: key, sortOrder: next, page: 1 }));
+  }
+  function closeTrend() {
+    trendAbort.current?.abort();
+    trendAbort.current = null;
+    setTrendRow(null);
+    setTrendData(null);
+    setTrendLoading(false);
+  }
+  async function openTrend(row: Row) {
+    setTrendRow(row);
+    setTrendGrain("day");
+    setTrendField("saleRevenue");
+    if (page.id !== "performance") { setTrendData(null); setTrendLoading(false); return; }
+    const storeId = typeof row.storeId === "string" ? row.storeId : "";
+    const members = (Array.isArray(row.members) ? row.members.map(String) : row.msku ? [String(row.msku)] : []).filter(Boolean);
+    if (!storeId || !members.length) {
+      setTrendData(null);
+      setTrendLoading(false);
+      setNotice("该行缺少店铺或 MSKU 成员，无法读取逐日真实数据。");
+      return;
+    }
+    setTrendData(null);
+    setTrendLoading(true);
+    trendAbort.current?.abort();
+    const controller = new AbortController();
+    trendAbort.current = controller;
+    const params = new URLSearchParams(drillParams);
+    params.set("workspaceId", scope.workspaceId);
+    if (scope.accountId) params.set("accountId", scope.accountId);
+    if (scope.marketplace) params.set("marketplace", scope.marketplace);
+    params.set("storeId", storeId);
+    params.set("mskus", members.join(","));
+    try {
+      const response = await fetch(`/api/sellfox/performance/trend?${params}`, { cache: "no-store", signal: controller.signal, headers });
+      const body = await response.json() as Row & { error?: string };
+      if (controller.signal.aborted) return;
+      if (!response.ok) throw new Error(body.error || "读取趋势失败");
+      setTrendData(body);
+    } catch (cause) {
+      if (!controller.signal.aborted) setNotice(`逐日数据读取失败：${cause instanceof Error ? cause.message : "网络错误"}`);
+    } finally {
+      if (!controller.signal.aborted) { setTrendLoading(false); trendAbort.current = null; }
+    }
   }
   function runAction(id: string) {
     if (id === "columns") { setColumnsOpen(true); return; }
@@ -1078,7 +1125,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
                     {columnIndex === 0 && grouped && memberCount > 1 ? (
                       <button type="button" className="sf-group-toggle" aria-expanded={expandedGroups.has(groupKey)} title={`展开/收起 ${memberCount} 个成员`} onClick={() => toggleGroup(groupKey)}>{expandedGroups.has(groupKey) ? "▾" : "▸"}{memberCount}</button>
                     ) : null}
-                    <Cell column={column} row={row} metric={applied.metric} drillParams={drillParams} onTrend={setTrendRow} fx={fx} />
+                    <Cell column={column} row={row} metric={applied.metric} drillParams={drillParams} onTrend={openTrend} fx={fx} />
                   </td>
                 ))}
               </tr>
@@ -1146,17 +1193,18 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
         <span>页</span>
       </div>
       {trendRow ? (
-        <Dialog open bare zIndex="modal" onClose={() => setTrendRow(null)}>
+        <Dialog open bare zIndex="modal" onClose={closeTrend}>
           <TrendDialog
-            row={trendRow}
-            dates={dates}
+            row={trendRow ? { ...trendRow, ...(trendData ?? {}) } : trendRow}
+            dates={trendData?.dates && Array.isArray(trendData.dates) ? trendData.dates.map(String) : dates}
             metricLabel={metricLabel}
             isPerformance={page.id === "performance"}
             grain={trendGrain}
             field={trendField}
+            loading={trendLoading}
             onGrain={setTrendGrain}
             onField={setTrendField}
-            onClose={() => setTrendRow(null)}
+            onClose={closeTrend}
           />
         </Dialog>
       ) : null}
@@ -1234,9 +1282,10 @@ type TrendDialogProps = {
   field?: string;
   onGrain?: (value: TrendGrain) => void;
   onField?: (value: string) => void;
+  loading?: boolean;
   onClose: () => void;
 };
-function TrendDialog({ row, dates, metricLabel, isPerformance, grain, field, onGrain, onField, onClose }: TrendDialogProps) {
+function TrendDialog({ row, dates, metricLabel, isPerformance, grain, field, loading, onGrain, onField, onClose }: TrendDialogProps) {
   const activeField = isPerformance ? (field ?? "saleRevenue") : "saleRevenue";
   const activeGrain = isPerformance ? (grain ?? "day") : "day";
   const fieldKind = TREND_FIELDS.find((item) => item.id === activeField)?.kind ?? "qty";
@@ -1258,7 +1307,7 @@ function TrendDialog({ row, dates, metricLabel, isPerformance, grain, field, onG
   return (
     <div className="sf-modal mx-auto" role="dialog" aria-modal="true" aria-labelledby="sf-trend-title">
       <h2 id="sf-trend-title">数据分析 · {text(asin || row.msku || row.sku)}</h2>
-      <p className="sf-notice">数据来自当前筛选下的已同步快照；缺日显示「-」，不补零。周/月为区间内真实值求和。</p>
+      <p className="sf-notice">数据来自当前筛选下的已同步快照；缺日显示「-」，不补零。周/月为区间内真实值求和。{loading ? "正在读取逐日真实数据…" : ""}</p>
       {isPerformance ? (
         <div className="sf-trend-controls">
           <div className="sf-trend-switch" role="group" aria-label="分析粒度">
