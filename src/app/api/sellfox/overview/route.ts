@@ -67,8 +67,9 @@ export async function GET(request: Request) {
       prisma.sellfoxFbaInventorySnapshot.count({ where: { ...where, ...storeScoped } }),
       prisma.sellfoxSalesDailySnapshot.count({ where: { ...where, ...storeScoped } }),
       prisma.sellfoxProductDailySnapshot.count({ where: { ...where, ...storeScoped, onlySettle: false } }),
-      prisma.sellfoxFbaInventorySnapshot.findMany({ where: { ...where, ...storeScoped }, distinct: ["storeId"], select: { storeId: true } }),
-      prisma.sellfoxSalesDailySnapshot.findMany({ where: { ...where, ...storeScoped }, distinct: ["storeId"], select: { storeId: true } }),
+      // groupBy 在数据库侧聚合，避免 Prisma distinct 把十万级快照行拉进 Node 造成峰值内存暴涨。
+      prisma.sellfoxFbaInventorySnapshot.groupBy({ by: ["storeId"], where: { ...where, ...storeScoped } }),
+      prisma.sellfoxSalesDailySnapshot.groupBy({ by: ["storeId"], where: { ...where, ...storeScoped } }),
       // 同步运行记录（SellfoxSyncRun）无 storeId 列，属 workspace 级运维状态，保持全量。
       prisma.sellfoxSyncRun.findFirst({ where, orderBy: { startedAt: "desc" } }),
       prisma.sellfoxSyncRun.findFirst({ where: { ...where, resource: "hourly", status: "done" }, orderBy: { startedAt: "desc" } }),

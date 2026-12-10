@@ -35,3 +35,10 @@ test("赛狐顶部导航禁用 RSC 预取，避免首屏并发压垮服务端", 
   assert.ok(/PrefetchLink/.test(nav), "顶部导航必须使用禁用预取的 Link 封装");
   assert.ok(!/<Link[\s>]/.test(nav), "不得直接使用默认预取的 next/link");
 });
+
+test("概览接口用数据库 groupBy 替代 Prisma distinct，避免十万级行进 Node", () => {
+  const route = read("src/app/api/sellfox/overview/route.ts");
+  assert.ok(/sellfoxFbaInventorySnapshot\.groupBy/.test(route), "库存覆盖店铺必须数据库侧聚合");
+  assert.ok(/sellfoxSalesDailySnapshot\.groupBy/.test(route), "销量覆盖店铺必须数据库侧聚合");
+  assert.ok(!/distinct: \["storeId"\]/.test(route), "不得再用 findMany distinct 拉全表");
+});
