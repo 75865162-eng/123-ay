@@ -39,6 +39,49 @@ export function sellfoxRowTrend(
   });
 }
 
+export type TrendGrain = "day" | "week" | "month";
+
+/** ISO 周键：周一为一周起点，返回该周周一的 YYYY-MM-DD。 */
+function weekKey(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return date;
+  const day = d.getUTCDay() || 7; // 周日=7
+  d.setUTCDate(d.getUTCDate() - day + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * 把逐日序列按日/周/月重采样：week/month 对区间内“有真实值”的点求和，
+ * 整段没有任何真实值则保留 null（缺日不补零、不拿缺失当 0）。
+ * day 原样返回。用于销售利润「分析」弹窗的日/周/月切换。
+ */
+export function sellfoxResampleTrend(points: TrendPoint[], grain: TrendGrain): TrendPoint[] {
+  if (grain === "day") return points;
+  const buckets = new Map<string, { date: string; values: number[] }>();
+  for (const point of points) {
+    const key = grain === "week" ? weekKey(point.date) : point.date.slice(0, 7);
+    const bucket = buckets.get(key) ?? { date: key, values: [] };
+    if (point.value != null && Number.isFinite(point.value)) bucket.values.push(point.value);
+    buckets.set(key, bucket);
+  }
+  return [...buckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, bucket]) => ({
+    date,
+    value: bucket.values.length ? bucket.values.reduce((sum, value) => sum + value, 0) : null,
+  }));
+}
+
+/** 从行的逐日映射取指定指标的逐日序列（真实值，缺日 null）。 */
+export function sellfoxTrendForMetric(
+  row: Record<string, unknown>,
+  field: string,
+  dates: string[],
+): TrendPoint[] {
+  const daily = row[field] && typeof row[field] === "object" && !Array.isArray(row[field])
+    ? row[field] as Record<string, unknown>
+    : null;
+  return dates.map((date) => ({ date, value: toNumber(daily?.[date]) }));
+}
+
 /** 均值：仅对非 null 的真实点求平均；无真实点为 null（不拿缺失当 0）。 */
 export function sellfoxTrendAverage(points: TrendPoint[], days: number): number | null {
   const window = points.slice(-days);

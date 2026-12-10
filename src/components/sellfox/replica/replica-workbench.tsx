@@ -8,6 +8,7 @@ import { useSessionColumnWidths } from "@/lib/hooks/use-session-column-widths";
 import { useColumnPreferences } from "@/lib/hooks/use-column-preferences";
 import { useVirtualRows } from "@/lib/hooks/use-virtual-rows";
 import { estimateReplicaRowHeight, shouldVirtualizeRows } from "@/lib/sellfox/virtual-row-height";
+import { groupRowsByAsin, type GroupedRow } from "@/lib/sellfox/replica-row-group";
 import { normalizeWorkspaceScope } from "@/lib/workspace/scope";
 import { workspaceScopeChangedEventName } from "@/lib/workspace/workspace-scope-events";
 import { sellfoxSiteLabel } from "@/lib/sellfox/marketplace-site";
@@ -15,6 +16,7 @@ import { SfMultiSelect } from "@/components/sellfox/sf-multi-select";
 import { CopyableValue } from "@/components/sellfox/copyable-value";
 import {
   sellfoxAsinHref, sellfoxRowTrend, sellfoxTrendAverage, sellfoxTrendChange, sellfoxDrillHref,
+  sellfoxResampleTrend, sellfoxTrendForMetric, type TrendGrain,
 } from "@/lib/sellfox/row-actions";
 import {
   datePresets,
@@ -380,12 +382,16 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   const [notice, setNotice] = useState("");
   const [actionNotice, setActionNotice] = useState<{ title: string; message: string } | null>(null);
   const [localChecks, setLocalChecks] = useState<Record<string, boolean>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set());
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [cacheInfo, setCacheInfo] = useState<{ status: "hit" | "miss" | "bypass"; cachedAt: string | null } | null>(null);
   const lastRefreshNonce = useRef(refreshNonce);
   const [gotoPage, setGotoPage] = useState("1");
   const [trendRow, setTrendRow] = useState<Row | null>(null);
+  // 销售利润分析弹窗：日/周/月粒度 + 指标切换（默认销售额）。
+  const [trendGrain, setTrendGrain] = useState<TrendGrain>("day");
+  const [trendField, setTrendField] = useState("saleRevenue");
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<"csv" | "xlsx">("csv");
   const defaultColumnKeys = useMemo(() => page.columns.filter((column) => column.defaultVisible !== false).map((column) => column.key), [page.columns]);
@@ -592,7 +598,24 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     overscan: 8,
     enabled: virtualEnabled && !loading,
   });
-  const visibleRows = virtualEnabled ? rows.slice(virtualRows.startIndex, virtualRows.endIndex) : rows;
+  // 按ASIN汇总（赛狐同款）：勾选后把当前页相同 ASIN 的行聚合成一行，可展开看成员明细。
+  // 仅展示层二次聚合，服务端仍按当前维度返回真实行；展开不新增请求。
+  const groupAsinOn = page.id === "performance" && Boolean(localChecks.groupAsin) && applied.dimension !== "asin";
+  const groupedRows = useMemo<GroupedRow[]>(() => groupAsinOn ? groupRowsByAsin(rows) : [], [groupAsinOn, rows]);
+  const tableRows: (Row & { __expandedOf?: string })[] = useMemo(() => {
+    if (!groupAsinOn) return rows;
+    const out: (Row & { __expandedOf?: string })[] = [];
+    for (const group of groupedRows) {
+      out.push(group);
+      const key = group.__asinKey ?? "";
+      if (key && expandedGroups.has(key)) {
+        for (const member of group.__members ?? []) out.push({ ...member, __expandedOf: key });
+      }
+    }
+    return out;
+  }, [groupAsinOn, groupedRows, expandedGroups, rows]);
+  const virtualOnThis = virtualEnabled && !groupAsinOn;
+  const visibleRows = virtualOnThis ? tableRows.slice(virtualRows.startIndex, virtualRows.endIndex) : tableRows;
   // 左侧标识列成组冻结：按实际列顺序与会话宽度累加 left 偏移，滚动到最右日列仍能认出这一行。
   const freezeCount = matrix ? 3 : 0;
   function freezeCellStyle(index: number): { left: number } | undefined {
@@ -770,6 +793,13 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     return "";
   }
 
+  function toggleGroup(key: string) {
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      return next;
+    });
+  }
   function sortButton(column: ReplicaColumn) {
     if (!column.sortable) return null;
     const active = applied.sortBy === column.key;
@@ -968,6 +998,15 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
                     if (item.id === "parentAsin") { setDimension(event.target.checked ? "parentAsin" : "msku"); return; }
                     if (item.id === "hideZero") { patchDraft({ hideZero: event.target.checked }); return; }
                     if (item.id === "onlySettle") { patchDraft({ onlySettle: event.target.checked }); return; }
+                    // 按ASIN汇总：真实展示层聚合（当前页），不造数、不新增请求。
+                    if (item.id === "groupAsin") {
+                      setLocalChecks((current) => ({ ...current, groupAsin: event.target.checked }));
+                      setExpandedGroups(new Set());
+                      setNotice(event.target.checked && applied.dimension === "asin"
+                        ? "当前已是 ASIN 维度，每行即一个 ASIN；切到 MSKU/SKU/店铺维度后「按ASIN汇总」会合并相同 ASIN 并可展开明细。"
+                        : "");
+                      return;
+                    }
                     // 数据不足项：接通勾选交互，但结果按缺失占位，不写查询、不补数。
                     setLocalChecks((current) => ({ ...current, [item.id]: event.target.checked }));
                     setNotice(`${item.label}：${MISSING_HINT}`);
@@ -996,7 +1035,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
           <button type="button" className="sf-btn" onClick={() => setRefreshNonce((value) => value + 1)}>重试</button>
         </div>
       ) : null}
-      <div ref={virtualEnabled ? virtualRows.containerRef : undefined} data-virtual-total={virtualEnabled ? rows.length : undefined} data-virtual-window={virtualEnabled ? `${virtualRows.startIndex}-${virtualRows.endIndex}` : undefined} className={`${matrix ? "sf-table-wrap sf-matrix" : "sf-table-wrap"}${virtualEnabled ? " sf-virtual-scroll" : ""}`}>
+      <div ref={virtualOnThis ? virtualRows.containerRef : undefined} data-virtual-total={virtualOnThis ? tableRows.length : undefined} data-virtual-window={virtualOnThis ? `${virtualRows.startIndex}-${virtualRows.endIndex}` : undefined} className={`${matrix ? "sf-table-wrap sf-matrix" : "sf-table-wrap"}${virtualOnThis ? " sf-virtual-scroll" : ""}`}>
         {loading ? <div className="sf-loading-mask" role="status" aria-live="polite"><span className="sf-loading-spinner" aria-hidden="true" />加载中…</div> : null}
         <table>
           <thead>
@@ -1023,19 +1062,29 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
                 </div>
               </td></tr>
             ) : null}
-            {virtualEnabled && virtualRows.beforeHeight > 0 ? (
+            {virtualOnThis && virtualRows.beforeHeight > 0 ? (
               <tr aria-hidden="true"><td colSpan={columns.length} style={{ height: `${virtualRows.beforeHeight}px`, padding: 0, border: 0 }} /></tr>
             ) : null}
-            {!loading ? visibleRows.map((row, index) => (
-              <tr key={String(row.id ?? virtualRows.startIndex + index)}>
+            {!loading ? visibleRows.map((row, index) => {
+              const grouped = Boolean((row as GroupedRow).__grouped);
+              const expandedOf = (row as Row & { __expandedOf?: string }).__expandedOf;
+              const groupKey = (row as GroupedRow).__asinKey ?? "";
+              const memberCount = ((row as GroupedRow).__members ?? []).length;
+              const rowKey = `${String(row.id ?? virtualRows.startIndex + index)}:${groupKey}:${expandedOf ?? ""}`;
+              return (
+              <tr key={rowKey} className={[grouped ? "sf-group-row" : "", expandedOf ? "sf-group-member" : ""].filter(Boolean).join(" ")}>
                 {columns.map((column, columnIndex) => (
                   <td key={column.key} style={{ ...colWidthStyle(getWidth(column.key)), ...freezeCellStyle(columnIndex) }} title={cellText(column, row, applied.metric, fx) || undefined} className={[column.key.startsWith("day:") ? "sf-day" : column.kind === "qty" || column.kind === "metric" ? "sf-num" : undefined, freezeCellStyle(columnIndex) ? "sf-freeze" : undefined].filter(Boolean).join(" ")}>
+                    {columnIndex === 0 && grouped && memberCount > 1 ? (
+                      <button type="button" className="sf-group-toggle" aria-expanded={expandedGroups.has(groupKey)} title={`展开/收起 ${memberCount} 个成员`} onClick={() => toggleGroup(groupKey)}>{expandedGroups.has(groupKey) ? "▾" : "▸"}{memberCount}</button>
+                    ) : null}
                     <Cell column={column} row={row} metric={applied.metric} drillParams={drillParams} onTrend={setTrendRow} fx={fx} />
                   </td>
                 ))}
               </tr>
-            )) : null}
-            {virtualEnabled && virtualRows.afterHeight > 0 ? (
+              );
+            }) : null}
+            {virtualOnThis && virtualRows.afterHeight > 0 ? (
               <tr aria-hidden="true"><td colSpan={columns.length} style={{ height: `${virtualRows.afterHeight}px`, padding: 0, border: 0 }} /></tr>
             ) : null}
           </tbody>
@@ -1053,7 +1102,21 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
         </table>
       </div>
       {totals.length && !matrix ? (
-        <div className="sf-totals">汇总 {columns.filter((column) => ["qty", "money", "metric"].includes(column.kind ?? "")).map((column) => {
+        <div className="sf-totals">汇总 {columns.filter((column) => ["qty", "money", "metric", "rate"].includes(column.kind ?? "")).map((column) => {
+          if (column.kind === "rate") {
+            // 按赛狐口径：合计行的率 = 合计分子 / 合时分母，不是各行率的平均。分母为 0/缺失留空。
+            const ratePair: Record<string, [string, string]> = {
+              grossProfitRate: ["grossProfit", "saleRevenue"],
+              netProfitRate: ["grossProfit", "netRevenue"],
+              refundRate: ["refundNum", "saleQuantity"],
+              acos: ["cost", "adSales"], roas: ["adSales", "cost"],
+            };
+            const pair = ratePair[column.key];
+            const num = pair ? numberOf(totals[0][pair[0]]) : numberOf(totals[0][column.key]);
+            const den = pair ? numberOf(totals[0][pair[1]]) : null;
+            const ratio = num != null && den != null && den !== 0 ? num / den : null;
+            return <span key={column.key}>{column.label} {ratio == null ? "-" : `${(ratio * 100).toFixed(2)}%`}</span>;
+          }
           const value = column.kind === "metric" ? (applied.metric === "revenue" ? money(totals[0].subtotal, totals[0].currency, fx) : qty(totals[0].subtotal)) : column.kind === "money" ? money(totals[0][column.key], totals[0].currency, fx) : qty(totals[0][column.key]);
           return <span key={column.key}>{column.key === "subtotal" ? metricLabel : column.label} {value}</span>;
         })}</div>
@@ -1088,6 +1151,11 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
             row={trendRow}
             dates={dates}
             metricLabel={metricLabel}
+            isPerformance={page.id === "performance"}
+            grain={trendGrain}
+            field={trendField}
+            onGrain={setTrendGrain}
+            onField={setTrendField}
             onClose={() => setTrendRow(null)}
           />
         </Dialog>
@@ -1139,24 +1207,78 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   );
 }
 
-function TrendDialog({ row, dates, metricLabel, onClose }: { row: Row; dates: string[]; metricLabel: string; onClose: () => void }) {
-  const points = useMemo(() => sellfoxRowTrend(row, dates), [row, dates]);
+/** 销售利润分析弹窗可切换的逐日指标（全部来自真实快照的 daily 映射，不造数）。 */
+const TREND_FIELDS = [
+  { id: "saleRevenue", label: "销售额", kind: "money" },
+  { id: "grossProfit", label: "毛利润", kind: "money" },
+  { id: "netRevenue", label: "净销售额", kind: "money" },
+  { id: "saleQuantity", label: "销量", kind: "qty" },
+  { id: "orderNum", label: "订单量", kind: "qty" },
+  { id: "adCost", label: "广告花费", kind: "money" },
+];
+// 行内 daily 映射的字段名与 TREND_FIELDS.id 的对应（attachPerformanceDaily 写入）。
+const TREND_FIELD_TO_ROW: Record<string, string> = {
+  saleRevenue: "daily", grossProfit: "dailyProfit", netRevenue: "dailyNetRevenue",
+  saleQuantity: "dailyQuantity", orderNum: "dailyOrders", adCost: "dailyAdCost",
+};
+const TREND_GRAINS: { id: TrendGrain; label: string }[] = [
+  { id: "day", label: "日" }, { id: "week", label: "周" }, { id: "month", label: "月" },
+];
+
+type TrendDialogProps = {
+  row: Row;
+  dates: string[];
+  metricLabel: string;
+  isPerformance?: boolean;
+  grain?: TrendGrain;
+  field?: string;
+  onGrain?: (value: TrendGrain) => void;
+  onField?: (value: string) => void;
+  onClose: () => void;
+};
+function TrendDialog({ row, dates, metricLabel, isPerformance, grain, field, onGrain, onField, onClose }: TrendDialogProps) {
+  const activeField = isPerformance ? (field ?? "saleRevenue") : "saleRevenue";
+  const activeGrain = isPerformance ? (grain ?? "day") : "day";
+  const fieldKind = TREND_FIELDS.find((item) => item.id === activeField)?.kind ?? "qty";
+  const raw = useMemo(
+    () => isPerformance
+      ? sellfoxTrendForMetric(row, TREND_FIELD_TO_ROW[activeField] ?? "daily", dates)
+      : sellfoxRowTrend(row, dates),
+    [row, dates, isPerformance, activeField],
+  );
+  const points = useMemo(() => sellfoxResampleTrend(raw, activeGrain), [raw, activeGrain]);
   const change = sellfoxTrendChange(points);
-  const avg7 = sellfoxTrendAverage(points, 7);
-  const avg30 = sellfoxTrendAverage(points, 30);
+  const avg7 = sellfoxTrendAverage(raw, 7);
+  const avg30 = sellfoxTrendAverage(raw, 30);
   const asin = typeof row.asin === "string" ? row.asin : typeof row.identity === "string" ? row.identity : "";
   const pct = change.ratio == null ? "-" : `${change.ratio >= 0 ? "+" : ""}${(change.ratio * 100).toFixed(2)}%`;
   const max = Math.max(1, ...points.map((p) => p.value ?? 0));
+  const currency = typeof row.currency === "string" ? row.currency : "";
+  const formatPoint = (value: number | null) => value == null ? "-" : fieldKind === "money" ? money(value, currency, undefined) : qty(value, activeGrain === "day" ? 0 : 2);
   return (
     <div className="sf-modal mx-auto" role="dialog" aria-modal="true" aria-labelledby="sf-trend-title">
-      <h2 id="sf-trend-title">趋势与对比 · {text(asin || row.msku || row.sku)}</h2>
-      <p className="sf-notice">{metricLabel} · 数据来自当前筛选下的已同步快照；缺日显示「-」，不补零。</p>
+      <h2 id="sf-trend-title">数据分析 · {text(asin || row.msku || row.sku)}</h2>
+      <p className="sf-notice">数据来自当前筛选下的已同步快照；缺日显示「-」，不补零。周/月为区间内真实值求和。</p>
+      {isPerformance ? (
+        <div className="sf-trend-controls">
+          <div className="sf-trend-switch" role="group" aria-label="分析粒度">
+            {TREND_GRAINS.map((item) => (
+              <button key={item.id} type="button" aria-pressed={activeGrain === item.id} className={activeGrain === item.id ? "sf-btn sf-btn-primary" : "sf-btn"} onClick={() => onGrain?.(item.id)}>{item.label}</button>
+            ))}
+          </div>
+          <label className="sf-trend-field">指标
+            <select aria-label="分析指标" value={activeField} onChange={(event) => onField?.(event.target.value)}>
+              {TREND_FIELDS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select>
+          </label>
+        </div>
+      ) : null}
       <div className="sf-trend-stats">
-        <span>最新 <strong>{change.latest == null ? "-" : qty(change.latest)}</strong></span>
-        <span>上一 <strong>{change.previous == null ? "-" : qty(change.previous)}</strong></span>
+        <span>最新 <strong>{formatPoint(change.latest)}</strong></span>
+        <span>上一 <strong>{formatPoint(change.previous)}</strong></span>
         <span>环比 <strong>{pct}</strong></span>
-        <span>近7天均值 <strong>{avg7 == null ? "-" : qty(avg7, 2)}</strong></span>
-        <span>近30天均值 <strong>{avg30 == null ? "-" : qty(avg30, 2)}</strong></span>
+        <span>近7天均值 <strong>{avg7 == null ? "-" : fieldKind === "money" ? money(avg7, currency, undefined) : qty(avg7, 2)}</strong></span>
+        <span>近30天均值 <strong>{avg30 == null ? "-" : fieldKind === "money" ? money(avg30, currency, undefined) : qty(avg30, 2)}</strong></span>
       </div>
       {points.length ? (
         <svg className="sf-trend-chart" viewBox="0 0 320 80" role="img" aria-label={`${metricLabel}趋势`} preserveAspectRatio="none">
@@ -1174,7 +1296,7 @@ function TrendDialog({ row, dates, metricLabel, onClose }: { row: Row; dates: st
       ) : null}
       <div className="sf-trend-table">
         {[...points].reverse().map((p) => (
-          <div key={p.date}><span>{p.date}</span><strong>{p.value == null ? "-" : qty(p.value)}</strong></div>
+          <div key={p.date}><span>{p.date}</span><strong>{formatPoint(p.value)}</strong></div>
         ))}
       </div>
       <div className="sf-modal-actions">

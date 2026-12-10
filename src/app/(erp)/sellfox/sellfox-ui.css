@@ -1277,3 +1277,73 @@
 .sellfox-ui .sf-copyable .sf-copy-btn:hover {
   color: var(--brand);
 }
+
+/* ─── 销售利润战略级升级：表头说明 / 按ASIN汇总 / 分析日周月 ─── */
+/* 表头 hint：有 title 的列显示 ⓘ，鼠标悬停/键盘聚焦显示字段口径。 */
+.sellfox-ui thead th[title] .sf-th-main::after {
+  content: "ⓘ";
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: help;
+  font-weight: 400;
+}
+/* 按ASIN汇总：汇总行加粗底色，成员明细缩进弱化。 */
+.sellfox-ui .sf-group-row > td {
+  background: color-mix(in srgb, var(--brand) 6%, transparent);
+  font-weight: 600;
+}
+.sellfox-ui .sf-group-member > td {
+  background: color-mix(in srgb, var(--muted) 6%, transparent);
+}
+.sellfox-ui .sf-group-member > td:first-child {
+  padding-left: 20px;
+}
+.sellfox-ui .sf-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--border, var(--muted));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--brand);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.sellfox-ui .sf-group-toggle:hover {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+/* 分析弹窗：粒度切换 + 指标选择。 */
+.sellfox-ui .sf-trend-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0;
+  flex-wrap: wrap;
+}
+.sellfox-ui .sf-trend-switch {
+  display: inline-flex;
+  gap: 4px;
+}
+.sellfox-ui .sf-trend-switch .sf-btn {
+  min-width: 34px;
+  padding: 4px 10px;
+}
+.sellfox-ui .sf-trend-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.sellfox-ui .sf-trend-field select {
+  padding: 4px 8px;
+  border: 1px solid var(--border, var(--muted));
+  border-radius: 4px;
+  background: var(--panel, transparent);
+  color: var(--text, inherit);
+}
