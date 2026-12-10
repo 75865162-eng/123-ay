@@ -41,6 +41,7 @@ test("金额按原币种分列，不跨币种相加", () => {
   assert.ok(/currencies\.size === 1/.test(source), "单行只在该行单一币种时展示金额");
   assert.ok(/不跨币种/.test(source), "口径说明必须声明不跨币种相加");
   assert.ok(/orderedProductSales/.test(source), "销售额取 orderedProductSales");
+  assert.ok(/titleByAsin/.test(source), "标题按 ASIN 关联目录");
 });
 
 test("逐日分析接口按行 ASIN/MSKU 单取，缺日不补零", () => {

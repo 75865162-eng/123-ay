@@ -179,22 +179,24 @@ export async function readAmazonPerformance(query: AmazonPerfQuery, scope: Amazo
     });
   };
 
-  // 目录标题：按 sellerSku 批量取最近一次快照的 itemName（真实字段，不猜主图）。
+  // 目录标题：按 ASIN 关联最近一次快照的 itemName（真实字段，不猜主图）。
+  // 生产核验：流量快照 96 个 ASIN 与目录 ASIN 100% 命中；而 sellerSku 两批快照无交集，故按 ASIN 取标题。
   const skus = [...new Set(facts.map((f) => f.sellerSku).filter((v): v is string => Boolean(v)))];
-  const catalog = skus.length
+  const asins = [...new Set(facts.map((f) => f.childAsin).filter(Boolean))];
+  const catalog = asins.length
     ? await prisma.amazonCatalogSnapshot.findMany({
-        where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, sellerSku: { in: skus } },
+        where: { organizationId: scope.organizationId, workspaceId: scope.workspaceId, asin: { in: asins } },
         select: { sellerSku: true, asin: true, listingAttributes: true, capturedAt: true },
         orderBy: { capturedAt: "desc" },
-        take: 5000,
+        take: 10000,
       })
     : [];
-  const titleBySku = new Map<string, string>();
+  const titleByAsin = new Map<string, string>();
   for (const c of catalog) {
-    if (titleBySku.has(c.sellerSku)) continue;
+    if (!c.asin || titleByAsin.has(c.asin)) continue;
     const attrs = c.listingAttributes && typeof c.listingAttributes === "object" && !Array.isArray(c.listingAttributes) ? c.listingAttributes as Record<string, unknown> : {};
     const name = str(attrs.itemName);
-    if (name) titleBySku.set(c.sellerSku, name);
+    if (name) titleByAsin.set(c.asin, name);
   }
 
   // 成本：商品管理页 ProductRecord.purchasePrice，按 sku 精确匹配（大小写不敏感）。
@@ -234,7 +236,7 @@ export async function readAmazonPerformance(query: AmazonPerfQuery, scope: Amazo
   const aggs = new Map<string, Agg>();
   for (const f of facts) {
     const m = parseMetrics(f.metrics);
-    const title = f.sellerSku ? titleBySku.get(f.sellerSku) ?? "" : "";
+    const title = titleByAsin.get(f.childAsin) ?? "";
     if (query.currency && m.currency !== query.currency) continue;
     if (!matches({ childAsin: f.childAsin, parentAsin: f.parentAsin, sellerSku: f.sellerSku, marketplaceId: f.marketplaceId, title })) continue;
     const key = groupKey(query.dimension, f);
@@ -361,7 +363,7 @@ export async function readAmazonPerformance(query: AmazonPerfQuery, scope: Amazo
 
   const asOf = facts.length ? facts.reduce((latest, f) => f.businessDate > latest ? f.businessDate : latest, "") : null;
   const basis = [
-    "销量/销售额/会话/浏览量：AmazonSalesTrafficProductSnapshot（销售与流量报告 byAsin，quality=VALID）。",
+    "销量/销售额/会话/浏览量：AmazonSalesTrafficProductSnapshot（销售与流量报告 byAsin，quality=VALID）。标题按 ASIN 关联目录快照 itemName。",
     "订单量：totalOrderItems；销售额：orderedProductSales（原币种，按币种分列不混算）。",
     "成本：商品管理页 ProductRecord.purchasePrice，按 sellerSku 精确匹配；匹配不到或跨币种缺已复核汇率则成本/利润留空，不造数。",
     "主图：目录快照无真实图片 URL，显示空图，不伪造。",
