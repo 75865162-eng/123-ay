@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { PrefetchLink } from "@/components/app-shell/prefetch-link";
 import { hostPages, sellfoxNavOrder } from "@/lib/sellfox/host-pages";
 import { replicaPages } from "@/lib/sellfox/replica-pages";
 
@@ -28,7 +28,7 @@ export function SellfoxTabs({ current }: { current: string }) {
   return (
     <nav className="sf-tabs" aria-label="赛狐页面">
       {sellfoxNavItems().map((item) => (
-        <Link key={item.href} href={item.href} aria-current={item.href === current ? "page" : undefined}>{item.label}</Link>
+        <PrefetchLink key={item.href} href={item.href} aria-current={item.href === current ? "page" : undefined}>{item.label}</PrefetchLink>
       ))}
     </nav>
   );

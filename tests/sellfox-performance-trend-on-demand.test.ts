@@ -29,3 +29,9 @@ test("分析弹窗打开时才请求逐日接口，关闭会中止请求", () =>
   assert.ok(/trendAbort\.current\?\.abort\(\)/.test(ui), "关闭时中止未完成请求");
   assert.ok(/onTrend=\{openTrend\}/.test(ui), "表格分析按钮使用按需打开函数");
 });
+
+test("赛狐顶部导航禁用 RSC 预取，避免首屏并发压垮服务端", () => {
+  const nav = read("src/components/sellfox/sellfox-nav.tsx");
+  assert.ok(/PrefetchLink/.test(nav), "顶部导航必须使用禁用预取的 Link 封装");
+  assert.ok(!/<Link[\s>]/.test(nav), "不得直接使用默认预取的 next/link");
+});
