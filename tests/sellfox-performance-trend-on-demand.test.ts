@@ -42,3 +42,18 @@ test("概览接口用数据库 groupBy 替代 Prisma distinct，避免十万级�
   assert.ok(/sellfoxSalesDailySnapshot\.groupBy/.test(route), "销量覆盖店铺必须数据库侧聚合");
   assert.ok(!/distinct: \["storeId"\]/.test(route), "不得再用 findMany distinct 拉全表");
 });
+
+test("筛选状态完整写回 URL 并从 URL 还原（分享/刷新不丢条件）", () => {
+  const ui = read("src/components/sellfox/replica/replica-workbench.tsx");
+  for (const key of ["fulfillment", "productTag", "salespersons", "currency", "hideZero", "onlySettle"]) {
+    assert.ok(new RegExp(`set\\("${key}"`).test(ui), `URL 写回缺少 ${key}`);
+    assert.ok(new RegExp(`\\("${key}"\\)`).test(ui), `URL 还原缺少 ${key}`);
+  }
+});
+
+test("自定义列允许启用默认隐藏的费用列", () => {
+  const hook = read("src/lib/hooks/use-column-preferences.ts");
+  const ui = read("src/components/sellfox/replica/replica-workbench.tsx");
+  assert.ok(/knownRef\.current\.includes\(key\)/.test(hook), "白名单必须包含全量列，而非仅默认可见列");
+  assert.ok(/useColumnPreferences\(page\.id, defaultColumnKeys, page\.columns\.map/.test(ui), "必须传入全量列键");
+});

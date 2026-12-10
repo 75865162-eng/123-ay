@@ -186,6 +186,16 @@ function filtersFromUrl(page: ReplicaPage, base: Filters): Filters {
     sites: csv("sites"),
     shop: p.get("shop") ?? base.shop,
     shops: csv("shops"),
+    fulfillment: p.get("fulfillment") ?? base.fulfillment,
+    status: p.get("status") ?? base.status,
+    productTag: p.get("productTag") ?? base.productTag,
+    salesperson: p.get("salesperson") ?? base.salesperson,
+    salespersons: csv("salespersons"),
+    owner: p.get("owner") ?? base.owner,
+    currency: p.get("currency") ?? base.currency,
+    displayCurrency: p.get("displayCurrency") ?? base.displayCurrency,
+    hideZero: p.get("hideZero") === "1",
+    onlySettle: p.get("onlySettle") === "1",
     dimension: p.get("dimension") ?? base.dimension,
     metric: p.get("metric") ?? base.metric,
     grain: (["day", "week", "month"].includes(p.get("grain") ?? "") ? p.get("grain") : base.grain) as Filters["grain"],
@@ -400,7 +410,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   const [exportFormat, setExportFormat] = useState<"csv" | "xlsx">("csv");
   const defaultColumnKeys = useMemo(() => page.columns.filter((column) => column.defaultVisible !== false).map((column) => column.key), [page.columns]);
   // 自定义列：localStorage 先行 + 服务端 UserPreference 为真值（账号级、跨设备）。
-  const { visible, saveVisible } = useColumnPreferences(page.id, defaultColumnKeys);
+  const { visible, saveVisible } = useColumnPreferences(page.id, defaultColumnKeys, page.columns.map((column) => column.key));
   const matrix = page.id === "sales";
   // 会话级列宽：拖拽仅当前标签页生效，不写库、不持久化。默认固定为赛狐规格表宽度。
   const { getWidth, startResize, resetWidths } = useSessionColumnWidths(`sellfox-replica:${page.id}`, COLUMN_WIDTH_PX);
@@ -643,8 +653,18 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     set("sites", applied.sites.join(","));
     set("shops", applied.shops.join(","));
     set("site", applied.site); set("shop", applied.shop);
+    set("fulfillment", applied.fulfillment);
+    set("status", applied.status);
+    set("productTag", applied.productTag);
+    set("salesperson", applied.salesperson);
+    set("salespersons", applied.salespersons.join(","));
+    set("owner", applied.owner);
+    set("currency", applied.currency);
+    set("displayCurrency", applied.displayCurrency);
+    set("hideZero", applied.hideZero ? "1" : "");
+    set("onlySettle", applied.onlySettle ? "1" : "");
     set("dimension", applied.dimension); set("metric", applied.metric);
-    if (page.id === "sales") set("grain", applied.grain === "day" ? "" : applied.grain);
+    set("grain", applied.grain === "day" ? "" : applied.grain);
     set("searchType", applied.searchType); set("search", applied.search);
     set("exactMatch", applied.exact ? "1" : "");
     set("sortBy", applied.sortBy); set("sortOrder", applied.sortBy ? applied.sortOrder : "");

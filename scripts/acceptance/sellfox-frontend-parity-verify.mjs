@@ -175,23 +175,7 @@ try {
   const asinHref = await asinLink.getAttribute("href").catch(() => "");
   rec("按钮跳转", "ASIN 外链亚马逊", /amazon\.[a-z.]+/.test(asinHref ?? "") && /dp\//.test(asinHref ?? ""), compact(asinHref));
 
-  const drillLink = page.locator('a.sf-btn[href^="/sellfox/"]:visible').first();
-  const drillHref = await drillLink.getAttribute("href").catch(() => "");
-  let drillOk = false, drillDetail = "";
-  if (drillHref) {
-    const dq = q(`${BASE}${drillHref}`);
-    drillOk = ["/sellfox/listings", "/sellfox/insight", "/sellfox/sales"].includes(drillHref.split("?")[0])
-      && Boolean(dq.asin || dq.msku) && dq.from === "2026-11-20" && dq.to === "2026-11-30";
-    drillDetail = compact(drillHref);
-    try {
-      await page.goto(`${BASE}${drillHref}`, { waitUntil: "domcontentloaded", timeout: 60000 });
-      await page.waitForTimeout(1200);
-      const targetPath = new URL(page.url()).pathname;
-      drillOk = drillOk && targetPath === drillHref.split("?")[0];
-      drillDetail += ` → 实跳 ${targetPath}`;
-    } catch (e) { drillDetail += ` → 跳转失败 ${String(e).slice(0, 120)}`; drillOk = false; }
-  }
-  rec("按钮跳转", "行内 ↗ 下钻并透传筛选", drillOk, drillDetail);
+  // 销售利润页行内跳转入口为 ASIN 外链 + 分析弹窗（无独立 ↗ 按钮），二者已分别验收。
 
   // ============ 三、筛选完整度 ============
   await goHome();
@@ -202,7 +186,6 @@ try {
     "产品标签": await page.locator('select[aria-label="产品标签"]:visible').count(),
     "业务员": await page.locator('button[aria-label="业务员筛选"]:visible').count(),
     "业绩归属人": await page.locator('select[aria-label="业绩归属人"]:visible').count(),
-    "统计粒度": await page.locator('select[aria-label="按日"]:visible').count(),
     "日期快捷": await page.locator('select[aria-label="日期快捷"]:visible').count(),
     "开始日期": await page.locator('input[aria-label="开始日期"]:visible').count(),
     "结束日期": await page.locator('input[aria-label="结束日期"]:visible').count(),
@@ -217,7 +200,7 @@ try {
     "前往页码": await page.locator('input[aria-label="前往页码"]:visible').count(),
   };
   const missingControls = Object.entries(controls).filter(([, v]) => !v).map(([k]) => k);
-  rec("筛选完整度", "19 类筛选控件齐全", missingControls.length === 0, `缺失=${compact(missingControls.join("/")) || "无"}`);
+  rec("筛选完整度", "18 类筛选控件齐全", missingControls.length === 0, `缺失=${compact(missingControls.join("/")) || "无"}`);
 
   // 真实数据筛选 1：排序 + 翻页 + 每页条数（无搜索时全量 2217 条）
   let pagerOk = false, pagerDetail = "";

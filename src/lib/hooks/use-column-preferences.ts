@@ -7,12 +7,15 @@ import { useAppShellUser } from "@/components/app-shell/app-shell-context";
  * 写入时两者同时更新；未登录或接口失败时仅本机生效，不阻断交互。
  * key 走 user-preferences 的 `replica-columns:<tableId>` 命名空间，与列宽偏好隔离。
  */
-export function useColumnPreferences(tableId: string, defaults: string[]) {
+export function useColumnPreferences(tableId: string, defaults: string[], knownKeys?: string[]) {
   const user = useAppShellUser();
   const storageKey = `sellfox-replica-columns:${user?.organizationId ?? "unbound"}:${user?.userId ?? "unbound"}:${tableId}`;
   const apiPath = `/api/user-preferences/replica-columns:${encodeURIComponent(tableId)}`;
   const defaultRef = useRef(defaults);
   defaultRef.current = defaults;
+  // 可选列（defaultVisible=false）同样是可保存的合法列，不能用默认列白名单过滤掉。
+  const knownRef = useRef(knownKeys ?? defaults);
+  knownRef.current = knownKeys?.length ? knownKeys : defaults;
   const [visible, setVisible] = useState<string[]>(defaults);
   const readyRef = useRef(false);
   const [ready, setReady] = useState(false);
@@ -32,7 +35,7 @@ export function useColumnPreferences(tableId: string, defaults: string[]) {
       if (cachedRaw) {
         const keys = JSON.parse(cachedRaw) as unknown;
         if (Array.isArray(keys) && keys.every((key) => typeof key === "string")) {
-          const known = keys.filter((key) => defaultRef.current.includes(key));
+          const known = keys.filter((key) => knownRef.current.includes(key));
           if (known.length && !cancelled) {
             setVisible(known);
             if (window.localStorage.getItem(legacyKey)) {
@@ -50,7 +53,7 @@ export function useColumnPreferences(tableId: string, defaults: string[]) {
         if (cancelled || generation !== generationRef.current) return;
         const serverKeys = data?.value?.visible;
         if (Array.isArray(serverKeys) && serverKeys.length) {
-          const known = serverKeys.filter((key) => defaultRef.current.includes(key));
+          const known = serverKeys.filter((key) => knownRef.current.includes(key));
           if (known.length) {
             setVisible(known);
             try { window.localStorage.setItem(storageKey, JSON.stringify(known)); } catch { /* 忽略 */ }
@@ -65,7 +68,7 @@ export function useColumnPreferences(tableId: string, defaults: string[]) {
   }, [apiPath, storageKey, tableId]);
 
   const saveVisible = useCallback((next: string[]) => {
-    const known = next.filter((key) => defaultRef.current.includes(key));
+    const known = next.filter((key) => knownRef.current.includes(key));
     const finalKeys = known.length ? known : defaultRef.current;
     // 使用代次自增使在途 GET 失效，避免加载竞态把刚保存的选择覆盖回旧值。
     // 用户主动保存即真值，无需等待 ready；未登录时 PUT 会被接口 401 拒绝，本机仍生效。
