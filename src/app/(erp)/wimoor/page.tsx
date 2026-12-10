@@ -6,7 +6,7 @@
  * 本页：左侧模块栏（点击即展开），右侧抽屉式二级分组（点击即下拉/折叠），顶部搜索按原版逻辑实时过滤并自动展开命中分组。
  * 每个入口标注 WIMOOR 原始 href 与源 Vue 组件，便于逐页对照。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Search, ExternalLink, ChevronRight, ChevronDown, PanelLeft } from 'lucide-react';
 import { Input } from '@/components/ui/form-controls';
 import { WIMOOR_PAGE_ENTRIES, type WimoorPageEntry } from '@/lib/wimoor-migration/page-registry';
@@ -18,14 +18,64 @@ const MODULE_ICONS: Record<string, string> = {
 
 type Group = { l2: string; entries: WimoorPageEntry[] };
 
+/**
+ * 读取 URL 直达参数（?module=&group=）。不依赖 Next router context，
+ * 这样本页既能在 AppShell 内运行，也能被隔离 harness 直接渲染（浏览器契约测试）。
+ * 监听 popstate 覆盖浏览器前进/后退；同页软导航由组件重新挂载时读取初始 location。
+ */
+function usePortalSearch(): { module: string | null; group: string | null } {
+  const read = () => {
+    if (typeof window === 'undefined') return { module: null, group: null };
+    const p = new URLSearchParams(window.location.search);
+    return { module: p.get('module'), group: p.get('group') };
+  };
+  const [value, setValue] = useState(read);
+  useEffect(() => {
+    const onChange = () => setValue(read());
+    window.addEventListener('popstate', onChange);
+    return () => window.removeEventListener('popstate', onChange);
+  }, []);
+  return value;
+}
+
 export default function WimoorPortalPage() {
+  // 侧栏二级入口直达参数：?module=产品&group=基础产品 时定位展开；缺省仍默认「产品」。
+  const { module: requestedModule, group: requestedGroup } = usePortalSearch();
   const [query, setQuery] = useState('');
   // 当前展开的一级模块（原版一次只展开一个抽屉）
-  const [activeModule, setActiveModule] = useState<string>('产品');
+  const [activeModule, setActiveModule] = useState<string>(
+    requestedModule && WIMOOR_PAGE_ENTRIES.some(e => e.l1 === requestedModule) ? requestedModule : '产品',
+  );
   // 已折叠的二级分组 key = `${l1}/${l2}`（原版 handleExpend：点击箭头切换展开/收起）
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // 直达指定分组时该分组默认展开（不在折叠集合中）。
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    const set = new Set<string>();
+    if (requestedModule && requestedGroup) {
+      for (const e of WIMOOR_PAGE_ENTRIES) {
+        if (e.l1 === requestedModule && e.l2 !== requestedGroup) set.add(`${e.l1}/${e.l2}`);
+      }
+    }
+    return set;
+  });
   // 左侧栏是否收起
   const [railCollapsed, setRailCollapsed] = useState(false);
+
+  // 已在门户页时从侧栏切换模块：URL query 变化但组件不重挂载，这里同步定位状态。
+  useEffect(() => {
+    if (requestedModule && WIMOOR_PAGE_ENTRIES.some(e => e.l1 === requestedModule)) {
+      setActiveModule(requestedModule);
+      setQuery('');
+      setCollapsed(() => {
+        const set = new Set<string>();
+        if (requestedGroup) {
+          for (const e of WIMOOR_PAGE_ENTRIES) {
+            if (e.l1 === requestedModule && e.l2 !== requestedGroup) set.add(`${e.l1}/${e.l2}`);
+          }
+        }
+        return set;
+      });
+    }
+  }, [requestedModule, requestedGroup]);
 
   const modules = useMemo(() => [...new Set(WIMOOR_PAGE_ENTRIES.map(e => e.l1))], []);
 

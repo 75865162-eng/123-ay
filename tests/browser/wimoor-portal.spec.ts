@@ -14,14 +14,14 @@ test.beforeAll(async () => {
     .process(await readFile('src/app/globals.css', 'utf8'), { from: 'src/app/globals.css' })).css;
 });
 
-async function setup(page: Page) {
+async function setup(page: Page, search = '') {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/bundle.js') return route.fulfill({ contentType: 'application/javascript; charset=utf-8', body: bundle });
     if (url.pathname === '/styles.css') return route.fulfill({ contentType: 'text/css; charset=utf-8', body: styles });
     return route.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><head><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>' });
   });
-  await page.goto('http://127.0.0.1:43231/');
+  await page.goto(`http://127.0.0.1:43231/${search}`);
 }
 
 test('门户页按原版树形渲染：左侧模块栏 + 右侧抽屉子菜单，不再平铺网格', async ({ page }) => {
@@ -80,4 +80,16 @@ test('入口链接保留真实 localHref 可跳转', async ({ page }) => {
   const firstLink = page.locator('[data-group-body] a').first();
   const href = await firstLink.getAttribute('href');
   expect(href).toMatch(/^\/wimoor\//);
+});
+
+test('侧栏二级直达：?module=&group= 定位到指定模块并展开对应分组', async ({ page }) => {
+  await setup(page, '?module=' + encodeURIComponent('采购') + '&group=' + encodeURIComponent('采购报表'));
+  // 定位到采购模块
+  await expect(page.locator('[data-module-id="采购"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[data-module-id="产品"]')).toHaveAttribute('aria-expanded', 'false');
+  // 采购报表分组展开，其余分组折叠
+  await expect(page.locator('[data-group="采购报表"]')).toBeVisible();
+  await expect(page.locator('[data-group-header="采购报表"]')).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('[data-group-header="采购管理"]')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('[data-group-body="采购报表"] a').first()).toBeVisible();
 });

@@ -4,14 +4,35 @@ import { navigationGroups, accountMenuItems, navigationItemIndex } from "@/compo
 import { amazonSlugRoutes, amazonSlugView, amazonSlugRewrites } from "@/lib/amazon/amazon-slug-routes";
 import { namespaceEntries, namespaceRewrites, namespacePathModules } from "@/lib/navigation/namespace-routes";
 import { getModuleIdForPath } from "@/lib/accounts/permissions";
+import { WIMOOR_PAGE_ENTRIES } from "@/lib/wimoor-migration/page-registry";
 
-test("一级重组为 7 大业务板块 + WIMOOR 全功能门户，顺序与命名稳定", () => {
+test("一级重组为 7 大业务板块 + WIMOOR 10 模块 + AI，顺序与命名稳定", () => {
   assert.deepEqual(navigationGroups.map(g => g.id), [
-    "products", "sellfox", "amazon", "purchase", "warehouse", "finance", "wimoor", "ai",
+    "products", "sellfox", "amazon", "purchase", "warehouse", "finance",
+    "wm-product", "wm-sales", "wm-purchase", "wm-warehouse", "wm-shipping", "wm-ads", "wm-ledger", "wm-finance", "wm-settings", "wm-system",
+    "ai",
   ]);
   assert.deepEqual(navigationGroups.map(g => g.label), [
-    "商品管理", "赛狐数据", "亚马逊数据", "采购管理", "仓库管理", "财务管理", "WIMOOR全功能", "AI 与工具",
+    "商品管理", "赛狐数据", "亚马逊数据", "采购管理", "仓库管理", "财务管理",
+    "产品", "销售", "采购", "仓库", "发货", "广告", "账目", "财务", "设置", "系统",
+    "AI 与工具",
   ]);
+});
+
+test("WIMOOR 10 模块一级组由注册表派生：模块/分组完整且可直达", () => {
+  const wmGroups = navigationGroups.filter(g => g.id.startsWith("wm-"));
+  const modules = [...new Set(WIMOOR_PAGE_ENTRIES.map(e => e.l1))];
+  assert.equal(wmGroups.length, 10, "应有 10 个 WIMOOR 一级模块组");
+  assert.deepEqual(wmGroups.map(g => g.label), modules, "模块顺序应与注册表一致");
+  // 每个模块的二级分组数 = 该模块在注册表里的 l2 去重数 + 总览项
+  for (const group of wmGroups) {
+    const expectedSubs = new Set(WIMOOR_PAGE_ENTRIES.filter(e => e.l1 === group.label).map(e => e.l2));
+    assert.equal(group.items.length, expectedSubs.size + 1, `${group.label} 二级项数应为分组数+总览`);
+    assert.ok(group.items.some(i => i.href === group.href), `${group.label} 一级 URL 应在二级可用`);
+    assert.ok(group.items.every(i => i.href.startsWith(`/wimoor?module=${encodeURIComponent(group.label)}`)), `${group.label} 二级应带模块定位参数`);
+  }
+  const totalWmItems = wmGroups.reduce((n, g) => n + g.items.length, 0);
+  assert.equal(totalWmItems, 31 + 10, "10 模块共 31 分组 + 10 总览");
 });
 
 test("每个一级板块都有可点击的落地链接", () => {
@@ -22,13 +43,16 @@ test("每个一级板块都有可点击的落地链接", () => {
     purchase: "/purchase/plans",
     warehouse: "/wms/logistics",
     finance: "/fin/transactions",
-    // WIMOOR 全功能门户：128 个迁移页面的统一入口（真实 page.tsx）
-    wimoor: "/wimoor",
     // AI 一级走 /ai/lili 命名空间，由服务端 rewrite 直达 /lili（无 redirect 跳板）。
     ai: "/ai/lili",
   };
   for (const group of navigationGroups) {
-    assert.equal(group.href, expected[group.id], `${group.id} 一级跳转目标`);
+    if (group.id.startsWith("wm-")) {
+      // WIMOOR 10 模块一级：直达门户并定位模块
+      assert.ok(group.href.startsWith("/wimoor?module="), `${group.id} 一级应定位门户模块，实际 ${group.href}`);
+    } else {
+      assert.equal(group.href, expected[group.id], `${group.id} 一级跳转目标`);
+    }
     assert.ok(group.href.startsWith("/"), `${group.id} 一级链接应为站内路径`);
   }
 });
@@ -209,7 +233,9 @@ test("每个导航二级链接的 href 都有 rewrite 或真实命名空间落�
     for (const item of group.items) {
       const ok = rewriteSources.has(item.href) || namespaceHrefs.has(item.href) || amazonSources.has(item.href)
         // 赛狐 /sellfox/*、商品主档 /product 由真实 page.tsx 提供；/ai/lili 由 namespace rewrite 直达 /lili
-        || item.href.startsWith("/sellfox/") || item.href === "/product";
+        || item.href.startsWith("/sellfox/") || item.href === "/product"
+        // WIMOOR 10 模块二级：/wimoor 门户真实 page.tsx + query 定位（namespaceEntries 已注册 /wimoor）
+        || item.href.startsWith("/wimoor?");
       assert.ok(ok, `${item.id} 的 ${item.href} 应有 rewrite 或真实页兜底`);
     }
   }
