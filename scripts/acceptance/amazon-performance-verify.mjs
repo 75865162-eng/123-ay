@@ -112,8 +112,8 @@ try {
   await go();
 
   // 站点筛选（用 site 参数直达 + DOM 控件存在）
-  const siteSelect = await page.locator('select[aria-label="站点"]:visible, select[aria-label="店铺"]:visible').count();
-  rec("筛选完整度", "站点/店铺筛选控件", siteSelect > 0, `控件=${siteSelect}`);
+  const siteSelect = await page.locator('button[aria-label="站点筛选"]:visible, button[aria-label="店铺筛选"]:visible').count();
+  rec("筛选完整度", "站点/店铺筛选控件", siteSelect >= 2, `控件=${siteSelect}`);
 
   // 币种筛选
   const curBefore = await page.locator("table tbody tr:visible").count();

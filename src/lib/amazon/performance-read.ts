@@ -377,7 +377,7 @@ export async function readAmazonPerformance(query: AmazonPerfQuery, scope: Amazo
 export async function readAmazonPerformanceTrend(
   scope: AmazonPerfScope,
   params: { from: string; to: string; asin?: string; msku?: string; marketplace?: string },
-): Promise<{ daily: Record<string, { saleRevenue: number | null; saleQuantity: number | null }>; dailyQuantity: Record<string, number | null>; dates: string[]; currency: string | null; asOf: string | null }> {
+): Promise<{ daily: Record<string, number | null>; dailyQuantity: Record<string, number | null>; dates: string[]; currency: string | null; asOf: string | null }> {
   const where: Prisma.AmazonSalesTrafficProductSnapshotWhereInput = {
     organizationId: scope.organizationId, workspaceId: scope.workspaceId, quality: "VALID", granularity: "CHILD",
   };
@@ -391,17 +391,14 @@ export async function readAmazonPerformanceTrend(
     orderBy: { businessDate: "asc" },
     take: 2000,
   });
-  const daily: Record<string, { saleRevenue: number | null; saleQuantity: number | null }> = {};
+  // 与赛狐 attachPerformanceDaily 结构对齐：daily/dailyQuantity 均为 {日期: 数值}；缺日 null，不补零。
+  const daily: Record<string, number | null> = {};
   const currencies = new Set<string>();
   const dailyQuantity: Record<string, number | null> = {};
   for (const f of facts) {
     const m = parseMetrics(f.metrics);
     if (m.currency) currencies.add(m.currency);
-    const prev = daily[f.businessDate];
-    daily[f.businessDate] = {
-      saleRevenue: m.saleRevenue != null ? (prev?.saleRevenue ?? 0) + m.saleRevenue : (prev?.saleRevenue ?? null),
-      saleQuantity: m.unitsOrdered != null ? (prev?.saleQuantity ?? 0) + m.unitsOrdered : (prev?.saleQuantity ?? null),
-    };
+    daily[f.businessDate] = m.saleRevenue != null ? (daily[f.businessDate] ?? 0) + m.saleRevenue : (daily[f.businessDate] ?? null);
     dailyQuantity[f.businessDate] = m.unitsOrdered != null ? (dailyQuantity[f.businessDate] ?? 0) + m.unitsOrdered : (dailyQuantity[f.businessDate] ?? null);
   }
   return {
