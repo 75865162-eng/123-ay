@@ -408,6 +408,9 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   const trendAbort = useRef<AbortController | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState<"csv" | "xlsx">("csv");
+  // 数据源注入：缺省时全部回落赛狐路径，赛狐页行为零回归。
+  const ds = page.dataSource ?? {};
+  const profitLike = page.id === "performance" || page.id === "amazonPerformance";
   const defaultColumnKeys = useMemo(() => page.columns.filter((column) => column.defaultVisible !== false).map((column) => column.key), [page.columns]);
   // 自定义列：localStorage 先行 + 服务端 UserPreference 为真值（账号级、跨设备）。
   const { visible, saveVisible } = useColumnPreferences(page.id, defaultColumnKeys, page.columns.map((column) => column.key));
@@ -439,7 +442,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
-    fetch("/api/sellfox/fx-rates", { cache: "no-store", signal: controller.signal, headers })
+    fetch(ds.fxEndpoint ?? "/api/sellfox/fx-rates", { cache: "no-store", signal: controller.signal, headers })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { currencies?: string[]; rates?: { sourceCurrency: string; targetCurrency: string; rate: number; reference: string; observedAt: string }[] } | null) => {
         if (controller.signal.aborted || !body) return;
@@ -452,7 +455,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
       })
       .catch(() => undefined);
     return () => controller.abort();
-  }, [headers, ready]);
+  }, [headers, ready, ds.fxEndpoint]);
 
   useEffect(() => {
     if (!ready) return;
@@ -461,7 +464,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     params.set("workspaceId", scope.workspaceId);
     if (scope.accountId) params.set("accountId", scope.accountId);
     if (scope.marketplace) params.set("marketplace", scope.marketplace);
-    const url = `/api/sellfox/overview?${params}`;
+    const url = `${ds.overviewEndpoint ?? "/api/sellfox/overview"}?${params}`;
     const { promise } = cachedFetch<{ stores?: Store[] }>(url, async () => {
       const response = await fetch(url, { headers, cache: "no-store", signal: controller.signal });
       return response.ok ? response.json() as Promise<{ stores?: Store[] }> : { stores: [] };
@@ -470,7 +473,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
       .then((body) => { if (!controller.signal.aborted) setStores(body.stores ?? []); })
       .catch(() => { if (!controller.signal.aborted) setStores([]); });
     return () => controller.abort();
-  }, [headers, ready, scope]);
+  }, [headers, ready, scope, ds.overviewEndpoint]);
 
   useEffect(() => {
     if (!ready) return;
@@ -495,8 +498,8 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
       else if (applied.shop) params.append("shopExternalId", applied.shop);
       if (applied.fulfillment) params.set("fulfillment", applied.fulfillment);
       if (applied.productTag) params.set("productTag", applied.productTag);
-      if ((page.id === "performance" || page.id === "sales") && applied.salespersons.length) params.set("salespersons", applied.salespersons.join(","));
-      else if ((page.id === "performance" || page.id === "sales") && applied.salesperson) params.set("salesperson", applied.salesperson);
+      if ((profitLike || page.id === "sales") && applied.salespersons.length) params.set("salespersons", applied.salespersons.join(","));
+      else if ((profitLike || page.id === "sales") && applied.salesperson) params.set("salesperson", applied.salesperson);
       if (applied.currency) params.set("currency", applied.currency);
       if (applied.hideZero) params.set("hideZero", "1");
       if (applied.onlySettle) params.set("onlySettle", "1");
@@ -571,7 +574,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [applied, headers, page.endpoint, page.id, page.query, ready, refreshNonce, scope]);
+  }, [applied, headers, page.endpoint, page.id, page.query, ready, refreshNonce, scope, profitLike]);
 
   const days = useMemo(() => (matrix ? dayColumns(dates) : []), [matrix, dates]);
   // 当前筛选上下文（白名单键），用于行内跳转原样还原，不拼用户可控任意键。
@@ -614,7 +617,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
   });
   // 按ASIN汇总（赛狐同款）：勾选后把当前页相同 ASIN 的行聚合成一行，可展开看成员明细。
   // 仅展示层二次聚合，服务端仍按当前维度返回真实行；展开不新增请求。
-  const groupAsinOn = page.id === "performance" && Boolean(localChecks.groupAsin) && applied.dimension !== "asin";
+  const groupAsinOn = profitLike && Boolean(localChecks.groupAsin) && applied.dimension !== "asin";
   const groupedRows = useMemo<GroupedRow[]>(() => groupAsinOn ? groupRowsByAsin(rows) : [], [groupAsinOn, rows]);
   const tableRows: (Row & { __expandedOf?: string })[] = useMemo(() => {
     if (!groupAsinOn) return rows;
@@ -735,13 +738,15 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     setTrendRow(row);
     setTrendGrain("day");
     setTrendField("saleRevenue");
-    if (page.id !== "performance") { setTrendData(null); setTrendLoading(false); return; }
+    if (!profitLike) { setTrendData(null); setTrendLoading(false); return; }
+    const amazonTrend = page.id === "amazonPerformance" && Boolean(ds.fetchTrend);
     const storeId = typeof row.storeId === "string" ? row.storeId : "";
+    const asin = typeof row.asin === "string" ? row.asin : "";
     const members = (Array.isArray(row.members) ? row.members.map(String) : row.msku ? [String(row.msku)] : []).filter(Boolean);
-    if (!storeId || !members.length) {
+    if (amazonTrend ? !asin : (!storeId || !members.length)) {
       setTrendData(null);
       setTrendLoading(false);
-      setNotice("该行缺少店铺或 MSKU 成员，无法读取逐日真实数据。");
+      setNotice(amazonTrend ? "该行缺少 ASIN，无法读取逐日真实数据。" : "该行缺少店铺或 MSKU 成员，无法读取逐日真实数据。");
       return;
     }
     setTrendData(null);
@@ -753,10 +758,17 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     params.set("workspaceId", scope.workspaceId);
     if (scope.accountId) params.set("accountId", scope.accountId);
     if (scope.marketplace) params.set("marketplace", scope.marketplace);
-    params.set("storeId", storeId);
-    params.set("mskus", members.join(","));
+    if (amazonTrend) {
+      params.set("asin", asin);
+      if (typeof row.marketplace === "string" && row.marketplace) params.set("marketplace", row.marketplace);
+      if (row.msku) params.set("msku", String(row.msku));
+    } else {
+      params.set("storeId", storeId);
+      params.set("mskus", members.join(","));
+    }
+    const trendEndpoint = ds.trendEndpoint ?? "/api/sellfox/performance/trend";
     try {
-      const response = await fetch(`/api/sellfox/performance/trend?${params}`, { cache: "no-store", signal: controller.signal, headers });
+      const response = await fetch(`${trendEndpoint}?${params}`, { cache: "no-store", signal: controller.signal, headers });
       const body = await response.json() as Row & { error?: string };
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(body.error || "读取趋势失败");
@@ -772,14 +784,14 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     if (id === "refresh") { setRefreshNonce((value) => value + 1); return; }
     if (id === "export") { setExportOpen(true); return; }
     if (id === "help") {
-      setActionNotice({ title: "帮助", message: "本页为赛狐只读复刻：读取已同步快照，不写库。可用维度、筛选、排序、分页、导出（仅当前已加载行）与自定义列；“同步/导入/费用/调价”等写操作需在赛狐 ERP 或同步中心完成，本页点击仅说明状态。" });
+      setActionNotice({ title: "帮助", message: ds.helpMessage ?? "本页为赛狐只读复刻：读取已同步快照，不写库。可用维度、筛选、排序、分页、导出（仅当前已加载行）与自定义列；“同步/导入/费用/调价”等写操作需在赛狐 ERP 或同步中心完成，本页点击仅说明状态。" });
       return;
     }
     // 其余按钮（同步、导入、费用、调价、配对等写操作）：接通点击，弹窗说明本地状态，不写库。
     const action = page.actions.find((item) => item.id === id);
     setActionNotice({
       title: action?.label ?? "操作",
-      message: `${action?.reason || "该操作会写入赛狐数据。"}\n\n本页是只读复刻，不执行写入。若需真实同步，请到「数据 → 同步中心」使用赛狐同步任务。`,
+      message: `${action?.reason || ds.writeNotice || "该操作会写入赛狐数据。"}\n\n本页是只读复刻，不执行写入。若需真实同步，请到「数据 → 同步中心」使用赛狐同步任务。`,
     });
   }
   /** 服务端全量导出 URL：带当前筛选 + 可见列 + 工作区；格式 CSV/xlsx 由服务端生成，缺失值保持空不补 0。 */
@@ -791,7 +803,8 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     params.set("columns", "custom");
     for (const key of visible) params.append("column", key);
     params.set("format", format);
-    const domain = page.id === "sales" || page.id === "performance" ? page.id : "sales";
+    const domain = profitLike || page.id === "sales" ? page.id : "sales";
+    if (ds.exportEndpoint) return `${ds.exportEndpoint}?${params}`;
     return `/api/sellfox/${domain}/export?${params}`;
   }
   async function runServerExport() {
@@ -810,7 +823,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
       if (!blob.size) { setNotice("导出失败：服务端返回了空文件，请稍后重试。"); return; }
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `sellfox-${page.id}-${applied.from || "all"}-${applied.to || "all"}.${exportFormat === "xlsx" ? "xlsx" : "csv"}`;
+      link.download = `${ds.filePrefix ?? "sellfox"}-${page.id}-${applied.from || "all"}-${applied.to || "all"}.${exportFormat === "xlsx" ? "xlsx" : "csv"}`;
       link.click();
       URL.revokeObjectURL(link.href);
       setNotice(`导出成功：已按当前筛选导出全部结果（不是仅当前页），未写入数据库。`);
@@ -824,7 +837,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
     const csv = `\uFEFF${lines.map((line) => line.map((value) => `"${value.replaceAll('"', '""')}"`).join(",")).join("\r\n")}`;
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    link.download = `sellfox-${page.id}-current-page.csv`;
+    link.download = `${ds.filePrefix ?? "sellfox"}-${page.id}-current-page.csv`;
     link.click();
     setExportOpen(false);
     setNotice("已导出当前页，没有写入数据库。");
@@ -885,7 +898,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
 
   return (
     <section className="sellfox-ui">
-      <SellfoxTabs current={page.href} />
+      {ds.showSellfoxTabs === false ? null : <SellfoxTabs current={page.href} />}
       {page.dimensions.length ? (
         <div className="sf-dims" role="tablist" aria-label="维度">
           {page.dimensions.map((item) => (
@@ -980,7 +993,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
             {people.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         ) : null}
-        {page.id === "sales" || page.id === "performance" ? (
+        {page.id === "sales" || profitLike ? (
           <select aria-label="业绩归属人" className="sf-select-muted" title="本地快照没有业绩归属人。" value={draft.owner} onChange={(event) => { patchDraft({ owner: event.target.value }); setNotice(`业绩归属人：${MISSING_HINT}`); }}>
             <option value="">业绩归属人</option>
             {people.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -1125,7 +1138,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
                   <span className="sf-empty-mark" aria-hidden="true">◱</span>
                   <strong>{page.emptyTitle}</strong>
                   <span>{page.emptyHint}</span>
-                  {(page.id === "sales" || page.id === "performance") ? <small>若尚未同步，请到「数据 → 同步中心」拉取快照后刷新本页。</small> : null}
+                  {(page.id === "sales" || profitLike) ? <small>{page.id === "amazonPerformance" ? "当前筛选范围内没有已同步的销售与流量数据，请先在亚马逊数据同步中拉取销售与流量报告。" : "若尚未同步，请到「数据 → 同步中心」拉取快照后刷新本页。"}</small> : null}
                 </div>
               </td></tr>
             ) : null}
@@ -1218,7 +1231,7 @@ export function ReplicaWorkbench({ page }: { page: ReplicaPage }) {
             row={trendRow ? { ...trendRow, ...(trendData ?? {}) } : trendRow}
             dates={trendData?.dates && Array.isArray(trendData.dates) ? trendData.dates.map(String) : dates}
             metricLabel={metricLabel}
-            isPerformance={page.id === "performance"}
+            isPerformance={profitLike}
             grain={trendGrain}
             field={trendField}
             loading={trendLoading}

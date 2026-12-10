@@ -25,7 +25,7 @@ test("逐日接口存在且按当前行成员取真实快照", () => {
 
 test("分析弹窗打开时才请求逐日接口，关闭会中止请求", () => {
   const ui = read("src/components/sellfox/replica/replica-workbench.tsx");
-  assert.ok(/\/api\/sellfox\/performance\/trend\?/.test(ui), "点击分析后按需取数");
+  assert.ok(ui.includes('ds.trendEndpoint ?? "/api/sellfox/performance/trend"') || ui.includes("/api/sellfox/performance/trend?"), "点击分析后按需取数（赛狐端点为缺省值）");
   assert.ok(/trendAbort\.current\?\.abort\(\)/.test(ui), "关闭时中止未完成请求");
   assert.ok(/onTrend=\{openTrend\}/.test(ui), "表格分析按钮使用按需打开函数");
 });

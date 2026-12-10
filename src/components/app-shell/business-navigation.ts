@@ -127,6 +127,7 @@ export const navigationGroups: NavigationGroup[] = [
   { id: "amazon", label: "亚马逊数据", icon: Activity, href: "/amazon/sales-traffic", items: [
     // 经营分析
     { id: "amazon.salesTraffic", href: "/amazon/sales-traffic", label: "销售与流量", icon: ChartNoAxesCombined, moduleId: "operations" },
+    { id: "amazon.performance", href: "/amazon/performance", label: "销售利润", icon: Activity, moduleId: "operations" },
     { id: "amazon.productPeriods", href: "/amazon/product-periods", label: "商品多周期销量", icon: ChartNoAxesCombined, moduleId: "operations" },
     { id: "amazon.buyBoxTrend", href: "/amazon/buybox-trend", label: "BuyBox 流量趋势", icon: ChartNoAxesCombined, moduleId: "operations" },
     { id: "amazon.brandAnalytics", href: "/amazon/brand-analytics", label: "品牌分析", icon: SearchCheck, moduleId: "operations" },

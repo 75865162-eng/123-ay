@@ -1,4 +1,29 @@
-export type ReplicaId = "sales" | "performance" | "listings" | "orders" | "shipments" | "restock";
+export type ReplicaId = "sales" | "performance" | "listings" | "orders" | "shipments" | "restock" | "amazonPerformance";
+
+/**
+ * 数据源注入：把赛狐表格形式复用到其它数据源（如亚马逊）时，仅覆盖数据端点与文案。
+ * 所有字段缺省时，ReplicaWorkbench 行为与赛狐页完全一致（零回归）。
+ */
+export type ReplicaDataSource = {
+  /** 是否渲染赛狐顶部 tab 导航；亚马逊页用自身导航，设为 false。 */
+  showSellfoxTabs?: boolean;
+  /** 汇率端点；缺省 /api/sellfox/fx-rates。 */
+  fxEndpoint?: string;
+  /** 店铺概览端点；缺省 /api/sellfox/overview。 */
+  overviewEndpoint?: string;
+  /** 逐日趋势端点；缺省 /api/sellfox/performance/trend。 */
+  trendEndpoint?: string;
+  /** 服务端导出端点前缀（拼 ? 参数）；缺省 /api/sellfox/{domain}/export。 */
+  exportEndpoint?: string;
+  /** 帮助弹窗文案；缺省赛狐只读复刻说明。 */
+  helpMessage?: string;
+  /** 写操作禁用原因前缀；缺省赛狐说明。 */
+  writeNotice?: string;
+  /** 导出文件名前缀；缺省 sellfox。 */
+  filePrefix?: string;
+  /** 分析弹窗是否走独立趋势接口（fetchTrend）；缺省 false（用行内 daily）。 */
+  fetchTrend?: boolean;
+};
 export type ReplicaColumnKind = "text" | "image" | "qty" | "decimal" | "money" | "rate" | "store" | "mskuPrice" | "skuName" | "titleAsin" | "asinMsku" | "salesWindow" | "tags" | "people" | "metric" | "missing" | "icon";
 export type ReplicaColumn = { key: string; label: string; kind?: ReplicaColumnKind; defaultVisible?: boolean; sortable?: boolean; hint?: string };
 export type ReplicaAction = { id: string; label: string; disabled?: boolean; reason?: string };
@@ -13,6 +38,8 @@ export type ReplicaPage = {
   nav: string;
   subtitle: string;
   endpoint: string;
+  /** 数据源注入；缺省走赛狐全套端点与文案，保证赛狐页零回归。 */
+  dataSource?: ReplicaDataSource;
   stub: boolean;
   query: ReplicaQuery;
   dimensions: ReplicaDimension[];

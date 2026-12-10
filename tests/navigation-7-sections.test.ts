@@ -234,6 +234,8 @@ test("每个导航二级链接的 href 都有 rewrite 或真实命名空间落�
       const ok = rewriteSources.has(item.href) || namespaceHrefs.has(item.href) || amazonSources.has(item.href)
         // 赛狐 /sellfox/*、商品主档 /product 由真实 page.tsx 提供；/ai/lili 由 namespace rewrite 直达 /lili
         || item.href.startsWith("/sellfox/") || item.href === "/product"
+        // 亚马逊销售利润：真实 page.tsx（表格形式对齐赛狐、数据来自销售与流量报告）
+        || item.href === "/amazon/performance"
         // WIMOOR 10 模块二级：/wimoor 门户真实 page.tsx + query 定位（namespaceEntries 已注册 /wimoor）
         || item.href.startsWith("/wimoor?");
       assert.ok(ok, `${item.id} 的 ${item.href} 应有 rewrite 或真实页兜底`);
