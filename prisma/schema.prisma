@@ -8620,3 +8620,118 @@ model MasterDataDocument {
   @@unique([organizationId, workspaceId, kind, docNo], map: "MasterDataDocument_key")
   @@index([organizationId, workspaceId, kind, status], map: "MasterDataDocument_kind_idx")
 }
+
+// ===== AEC 商品经营策略中枢（Product Strategy Engine）P0 底座表 =====
+// 全部 additive、租户隔离、唯一键防重。生命周期/策略/季节/目标标签不写死进 ProductRecord。
+
+/// AEC 商品经营策略主档：以 sellerAccount+marketplace+ASIN(+SKU) 为业务键，不全局用 ASIN。
+model AecProductProfile {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  accountId      String   @default("")
+  marketplace    String   @default("")
+  asin           String   @default("")
+  sku            String   @default("")
+  productRecordId String?  @default("")
+  note           String   @default("")
+  createdBy      String   @default("")
+  updatedBy      String   @default("")
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+  tags           AecProductTag[]
+
+  @@unique([organizationId, workspaceId, accountId, marketplace, asin, sku], map: "AecProductProfile_business_key")
+  @@index([organizationId, workspaceId, asin], map: "AecProductProfile_asin_idx")
+  @@index([organizationId, workspaceId, updatedAt], map: "AecProductProfile_updated_idx")
+}
+
+/// AEC 商品标签：来源 MANUAL/SYSTEM/AGENT_PROPOSAL，支持有效期与人工锁定，带规则版本。
+model AecProductTag {
+  id             String    @id @default(cuid())
+  organizationId String
+  workspaceId    String    @default("default")
+  profileId      String
+  /// 维度：LIFECYCLE / STRATEGY / SEASON / GOAL
+  dimension      String    @db.VarChar(32)
+  /// 标签代码：NEW/GROWTH/MATURE/DECLINE、CLEARANCE/OBSERVE/EXPAND/CAP_AD/PROFIT_FIRST/STOP_REPLENISH 等
+  code           String    @db.VarChar(64)
+  source         String    @db.VarChar(20) @default("SYSTEM")
+  locked         Boolean   @default(false)
+  effectiveFrom  DateTime? @db.Timestamptz(3)
+  effectiveTo    DateTime? @db.Timestamptz(3)
+  ruleVersion    String    @default("") @db.VarChar(64)
+  note           String    @default("")
+  createdBy      String    @default("")
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+  profile        AecProductProfile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, workspaceId, profileId, dimension], map: "AecProductTag_profile_dimension_key")
+  @@index([organizationId, workspaceId, dimension, code], map: "AecProductTag_dim_code_idx")
+  @@index([organizationId, workspaceId, profileId], map: "AecProductTag_profile_idx")
+}
+
+/// AEC 标签变更历史：每次标签写入留痕，可追溯"昨天合适今天冗余"的原因。
+model AecTagHistory {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  profileId      String
+  dimension      String   @db.VarChar(32)
+  fromCode       String?  @db.VarChar(64)
+  toCode         String   @db.VarChar(64)
+  reason         String   @default("")
+  source         String   @default("SYSTEM") @db.VarChar(20)
+  ruleVersion    String   @default("") @db.VarChar(64)
+  createdBy      String   @default("")
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([organizationId, workspaceId, profileId, createdAt], map: "AecTagHistory_profile_time_idx")
+}
+
+/// AEC 12 月季节权重：每 profile 独立配置，父级继承/子级覆盖，带版本。
+model AecSeasonalityWeight {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  profileId      String
+  version        Int      @default(1)
+  /// 12 个整数权重 10–100，JSON 数组 [1月..12月]
+  weights        Json
+  inheritFromId  String?  @default("")
+  mode           String   @default("STANDARDIZED") @db.VarChar(32)
+  note           String   @default("")
+  createdBy      String   @default("")
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  @@unique([organizationId, workspaceId, profileId, version], map: "AecSeasonalityWeight_profile_version_key")
+  @@index([organizationId, workspaceId, profileId], map: "AecSeasonalityWeight_profile_idx")
+}
+
+/// AEC 决策记录：规则版本 + 计算结果 + 触发原因 + 证据指针，影子运行只记录不执行。
+model AecDecisionRecord {
+  id             String   @id @default(cuid())
+  organizationId String
+  workspaceId    String   @default("default")
+  profileId      String
+  /// EXECUTABLE_DRAFT / NEEDS_REVIEW / BLOCKED
+  status         String   @db.VarChar(24)
+  /// 触发的决策类型：STOCKOUT_RISK / CLEARANCE / EXPAND / CAP_AD / DATA_QUALITY 等
+  kind           String   @db.VarChar(48)
+  summary        String   @default("")
+  ruleVersion    String   @default("") @db.VarChar(64)
+  /// 证据指针数组：数据源 + 快照 ID + 取数范围
+  evidence       Json?
+  result         Json?
+  /// 决策幂等键，防止同一策略重复触发
+  idempotencyKey String?  @db.VarChar(128)
+  executedAt     DateTime? @db.Timestamptz(3)
+  createdBy      String   @default("")
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([organizationId, workspaceId, idempotencyKey], map: "AecDecisionRecord_idem_key")
+  @@index([organizationId, workspaceId, profileId, createdAt], map: "AecDecisionRecord_profile_time_idx")
+  @@index([organizationId, workspaceId, status, createdAt], map: "AecDecisionRecord_status_idx")
+}

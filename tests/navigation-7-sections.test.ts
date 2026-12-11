@@ -8,12 +8,12 @@ import { WIMOOR_PAGE_ENTRIES } from "@/lib/wimoor-migration/page-registry";
 
 test("一级重组为 7 大业务板块 + WIMOOR 10 模块 + AI，顺序与命名稳定", () => {
   assert.deepEqual(navigationGroups.map(g => g.id), [
-    "products", "sellfox", "amazon", "purchase", "warehouse", "finance",
+    "products", "aec", "sellfox", "amazon", "purchase", "warehouse", "finance",
     "wm-product", "wm-sales", "wm-purchase", "wm-warehouse", "wm-shipping", "wm-ads", "wm-ledger", "wm-finance", "wm-settings", "wm-system",
     "ai",
   ]);
   assert.deepEqual(navigationGroups.map(g => g.label), [
-    "商品管理", "赛狐数据", "亚马逊数据", "采购管理", "仓库管理", "财务管理",
+    "商品管理", "AEC 策略中枢", "赛狐数据", "亚马逊数据", "采购管理", "仓库管理", "财务管理",
     "产品", "销售", "采购", "仓库", "发货", "广告", "账目", "财务", "设置", "系统",
     "AI 与工具",
   ]);
@@ -38,6 +38,7 @@ test("WIMOOR 10 模块一级组由注册表派生：模块/分组完整且可直
 test("每个一级板块都有可点击的落地链接", () => {
   const expected: Record<string, string> = {
     products: "/product",
+    aec: "/aec/overview",
     sellfox: "/sellfox/profit",
     amazon: "/amazon/sales-traffic",
     purchase: "/purchase/plans",
@@ -236,6 +237,8 @@ test("每个导航二级链接的 href 都有 rewrite 或真实命名空间落�
         || item.href.startsWith("/sellfox/") || item.href === "/product"
         // 亚马逊销售利润：真实 page.tsx（表格形式对齐赛狐、数据来自销售与流量报告）
         || item.href === "/amazon/performance"
+        // AEC 商品经营策略中枢：/aec/* 由真实 page.tsx 提供
+        || item.href.startsWith("/aec/")
         // WIMOOR 10 模块二级：/wimoor 门户真实 page.tsx + query 定位（namespaceEntries 已注册 /wimoor）
         || item.href.startsWith("/wimoor?");
       assert.ok(ok, `${item.id} 的 ${item.href} 应有 rewrite 或真实页兜底`);

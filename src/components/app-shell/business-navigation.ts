@@ -103,6 +103,14 @@ export const navigationGroups: NavigationGroup[] = [
     { id: "products.calculators", href: "/product/calculators", label: "计算器中心", icon: Calculator, moduleId: "products" },
   ] },
 
+  { id: "aec", label: "AEC 策略中枢", icon: Sparkles, href: "/aec/overview", items: [
+    { id: "aec.overview", href: "/aec/overview", label: "经营驾驶舱", icon: Activity, moduleId: "products" },
+    { id: "aec.products", href: "/aec/products", label: "商品策略中心", icon: Boxes, moduleId: "products" },
+    { id: "aec.seasonality", href: "/aec/seasonality", label: "季节性预测", icon: ChartNoAxesCombined, moduleId: "products" },
+    { id: "aec.inventory", href: "/aec/inventory", label: "库存补货", icon: Warehouse, moduleId: "products" },
+    { id: "aec.tasks", href: "/aec/tasks", label: "AI 决策任务", icon: ListChecks, moduleId: "products" },
+  ] },
+
   { id: "sellfox", label: "赛狐数据", icon: Store, href: "/sellfox/profit", items: [
     { id: "sellfox.profit", href: "/sellfox/profit", label: "销量统计", icon: ChartNoAxesCombined, moduleId: "sellfox" },
     { id: "sellfox.profitReport", href: "/sellfox/profit?view=report", label: "利润报表", icon: Banknote, moduleId: "sellfox" },
