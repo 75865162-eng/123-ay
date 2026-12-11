@@ -19,7 +19,7 @@ export const permissionActions: Array<{ id: PermissionAction; label: string }> =
 ];
 
 export const permissionModules = [
-  { id: "products", name: "产品管理 /product", paths: ["/product"] },
+  { id: "products", name: "产品管理 /product、AEC 策略中枢 /aec", paths: ["/product", "/aec"] },
   { id: "sellfox", name: "Sellfox /sellfox", paths: ["/sellfox"] },
   { id: "workspace", name: "PPC 优化 /workspace、/amazon-ads", paths: ["/workspace", "/amazon-ads"] },
   { id: "searchMerge", name: "赛狐搜词合并 /saihu-search-merge、/history", paths: ["/saihu-search-merge", "/history"] },
