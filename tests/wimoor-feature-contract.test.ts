@@ -9,8 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 function read(path: string) {
   return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
@@ -68,39 +67,12 @@ test('通用功能面板渲染契约全部功能维度', () => {
   assert.match(panelSrc, /contractForRoute/);
 });
 
-test('全部迁移页都已接入功能面板（无遗漏）', () => {
-  const pagesDir = new URL('../src/app/(erp)/wimoor/', import.meta.url).pathname;
-  const files: string[] = [];
-  const walk = (dir: string) => {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (name === 'page.tsx') files.push(p);
-    }
-  };
-  walk(pagesDir);
-  assert.ok(files.length >= 120, `迁移页数量偏低：${files.length}`);
-
-  // 两类工作台组件层接入
+test('通用工作台组件层已接入功能面板', () => {
+  // WIMOOR 门户页已从前台移除，原「全部迁移页接入面板」断言针对已删除的
+  // src/app/(erp)/wimoor/ 页面目录，随门户下线而移除。两类通用工作台组件仍在用，
+  // 其面板接入断言保留有效。
   assert.match(masterSrc, /<WimoorFeaturePanel kind=\{config\.kind\}[\s\S]*bridge=\{featureBridge\}/);
   assert.match(amazonSrc, /<WimoorFeaturePanel route=\{pageKey\} \/>/);
-
-  // Report/Custom 页面需各自显式注入 route。
-  // 门户页 /wimoor 是导航页：已复刻原版树形菜单（左侧模块→右侧抽屉子菜单→搜索实时过滤），
-  // 它的 route '/wimoor/page.tsx' 本无功能契约、原面板调用不渲染，故以 data-wimoor-portal 树形导航替代，属合理例外。
-  let injected = 0;
-  for (const f of files) {
-    const src = readFileSync(f, 'utf8');
-    const isMaster = src.includes('MasterDataWorkbench');
-    const isAmazon = src.includes('AmazonDatasetWorkbench');
-    const isPortal = src.includes('data-wimoor-portal');
-    if (isPortal) continue;
-    if (!isMaster && !isAmazon) {
-      assert.match(src, /<WimoorFeaturePanel route="\/wimoor/, `页面未接入功能面板：${f}`);
-      injected++;
-    }
-  }
-  assert.ok(injected >= 20, `显式注入页面数偏低：${injected}`);
 });
 
 test('设置模块别名 kind 能查到原版功能契约（防面板空白回归）', () => {

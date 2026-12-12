@@ -13,7 +13,6 @@ function read(path: string) {
 
 const component = read('src/components/wimoor-migration/metric-filter-popover.tsx');
 const workbench = read('src/components/wimoor-migration/master-data-workbench.tsx');
-const adsManager = read('src/app/(erp)/wimoor/ads/manager/page.tsx');
 
 test('指标筛选组件还原原版 6 个指标', () => {
   for (const metric of ['CSRT', 'impressions', 'ACOS', 'ROAS', 'cost', 'CTR']) {
@@ -53,28 +52,6 @@ test('通用工作台可配置并挂载指标筛选', () => {
   assert.match(workbench, /指标筛选/);
 });
 
-test('广告管理页已启用指标筛选（截图案例）', () => {
-  assert.match(adsManager, /metricFilter:\s*\{/);
-  assert.match(adsManager, /storageKey:\s*'ads\.manager'/);
-});
-
-test('指标筛选推广到含该弹窗的共性页面（MasterData + AmazonDataset）', () => {
-  const pages = [
-    'product/master', 'product/consumable', 'product/package',
-    'purchase/orders', 'purchase/payment-request',
-    'shipment/customs', 'shipment/quote', 'shipment/quote-order',
-  ];
-  for (const p of pages) {
-    const src = read(`src/app/(erp)/wimoor/${p}/page.tsx`);
-    assert.match(src, /metricFilter:\s*\{/, `${p} 未启用指标筛选`);
-  }
-  const datasetPages = [
-    'sales/shangpin-fenxi', 'sales/dingdan-liebiao', 'sales/jinri-dingdan',
-    'shipment/ship-plan', 'shipment/handling', 'shipment/track',
-    'account/profit-report', 'account/performance',
-  ];
-  for (const p of datasetPages) {
-    const src = read(`src/app/(erp)/wimoor/${p}/page.tsx`);
-    assert.match(src, /enableMetricFilter/, `${p} 未启用指标筛选`);
-  }
-});
+// WIMOOR 门户页已从前台移除，原「广告管理页/共性页面启用指标筛选」两项断言
+// 针对已删除的 src/app/(erp)/wimoor/ 页面目录，随门户下线而移除。
+// 指标筛选组件与通用工作台的契约断言保留有效。

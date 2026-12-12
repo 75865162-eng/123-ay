@@ -1,6 +1,5 @@
-import { Activity, Banknote, BookMarked, Bot, Boxes, Calculator, ChartNoAxesCombined, CircleHelp, ClipboardList, Handshake, History, Landmark, LayoutGrid, ListChecks, MessageSquare, PackageSearch, ReceiptText, RefreshCw, SearchCheck, Settings, Sparkles, Star, Store, Tags, Target, Truck, UsersRound, Warehouse } from "lucide-react";
+import { Activity, Banknote, BookMarked, Bot, Boxes, Calculator, ChartNoAxesCombined, CircleHelp, ClipboardList, Handshake, History, Landmark, ListChecks, MessageSquare, PackageSearch, ReceiptText, RefreshCw, SearchCheck, Settings, Sparkles, Star, Store, Tags, Target, Truck, UsersRound, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { WIMOOR_PAGE_ENTRIES } from "@/lib/wimoor-migration/page-registry";
 
 /**
  * 导航条目：href / label / icon / moduleId 保持语义，id 为稳定标识。
@@ -26,52 +25,6 @@ export type NavigationGroup = {
   href: string;
   items: NavigationItem[];
 };
-
-/**
- * WIMOOR 全功能门户的 10 个一级模块，从迁移注册表派生为全局侧栏的一级组。
- * 二级入口 = 各模块下的页面分组（l2），点击直达 /wimoor 并定位展开对应模块与分组。
- * 派生自 WIMOOR_PAGE_ENTRIES 的出现顺序，目录增减页时导航自动同步，避免手工清单漂移。
- */
-const wimoorModuleMeta: Record<string, { id: string; icon: LucideIcon }> = {
-  "产品": { id: "wm-product", icon: Boxes },
-  "销售": { id: "wm-sales", icon: ChartNoAxesCombined },
-  "采购": { id: "wm-purchase", icon: ClipboardList },
-  "仓库": { id: "wm-warehouse", icon: Warehouse },
-  "发货": { id: "wm-shipping", icon: Truck },
-  "广告": { id: "wm-ads", icon: Target },
-  "账目": { id: "wm-ledger", icon: BookMarked },
-  "财务": { id: "wm-finance", icon: Banknote },
-  "设置": { id: "wm-settings", icon: Settings },
-  "系统": { id: "wm-system", icon: ListChecks },
-};
-
-const wimoorModuleGroups: NavigationGroup[] = (() => {
-  const moduleOrder: string[] = [];
-  const groupsByModule = new Map<string, string[]>();
-  for (const entry of WIMOOR_PAGE_ENTRIES) {
-    if (!groupsByModule.has(entry.l1)) {
-      groupsByModule.set(entry.l1, []);
-      moduleOrder.push(entry.l1);
-    }
-    const subs = groupsByModule.get(entry.l1)!;
-    if (!subs.includes(entry.l2)) subs.push(entry.l2);
-  }
-  return moduleOrder.map((module) => {
-    const meta = wimoorModuleMeta[module] ?? { id: `wm-${module}`, icon: LayoutGrid };
-    const moduleHref = `/wimoor?module=${encodeURIComponent(module)}`;
-    const items: NavigationItem[] = [
-      { id: `${meta.id}.home`, href: moduleHref, label: `${module}总览`, icon: meta.icon, moduleId: null },
-      ...(groupsByModule.get(module) ?? []).map((l2, index) => ({
-        id: `${meta.id}.g${index + 1}`,
-        href: `${moduleHref}&group=${encodeURIComponent(l2)}`,
-        label: l2,
-        icon: meta.icon,
-        moduleId: null,
-      })),
-    ];
-    return { id: meta.id, label: module, icon: meta.icon, href: moduleHref, items };
-  });
-})();
 
 export const accountMenuItems: NavigationItem[] = [
   { id: "account.help", href: "/help", label: "帮助中心", icon: CircleHelp, moduleId: null },
@@ -234,9 +187,6 @@ export const navigationGroups: NavigationGroup[] = [
     { id: "finance.expenses", href: "/fin/expenses", label: "ERP 费用单", icon: ReceiptText, moduleId: "operations" },
     { id: "finance.tax", href: "/fin/tax", label: "税务与发票", icon: Landmark, moduleId: "operations" },
   ] },
-
-  // WIMOOR 全功能门户：10 个原版一级模块提升为全局一级组，二级为各模块页面分组（从注册表派生）。
-  ...wimoorModuleGroups,
 
   // AI 板块入口使用本板块命名空间 /ai/lili，由 next.config rewrites 服务端直达 /lili
   // （见 src/lib/navigation/namespace-routes.ts）。不要退回 page.tsx 的客户端 redirect：

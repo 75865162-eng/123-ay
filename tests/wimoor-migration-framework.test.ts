@@ -9,8 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 
 function read(path: string) { return readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'); }
 
@@ -82,42 +81,6 @@ test('页面框架：租户 header 从 localStorage 工作区作用域读取', (
   assert.match(workbench, /x-workspace-id/);
 });
 
-test('迁移完整性：128 个菜单全部可点击，目标页文件真实存在', () => {
-  const registry = read('src/lib/wimoor-migration/page-registry.ts');
-  const entryCount = (registry.match(/l1: '/g) ?? []).length;
-  assert.equal(entryCount, 128, '登记册应含 128 个菜单');
-  // 红线：不允许 localHref: null —— 每个入口都必须可点击跳转
-  assert.doesNotMatch(registry, /localHref: null/, '存在不可点击的灰色入口');
-  const linkedCount = (registry.match(/localHref: '\//g) ?? []).length;
-  assert.equal(linkedCount, 128, `全部 128 个入口应可点击，实际 ${linkedCount}`);
-  // 核对每个链接的页面文件存在（含 wimoor 业务页与等价承接页 ai/operations/amazon）
-  const hrefs = [...registry.matchAll(/localHref: '(\/[^']+)'/g)].map(m => m[1]);
-  assert.equal(hrefs.length, 128, 'href 数量应为 128');
-  for (const href of hrefs) {
-    const file = `src/app/(erp)${href}/page.tsx`;
-    assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), `页面文件缺失：${file}`);
-  }
-});
-
-test('架构红线：所有页面为客户端组件并复用通用工作台', () => {
-  const root = new URL('../src/app/(erp)/wimoor/', import.meta.url).pathname;
-  let checked = 0;
-  function walk(dir: string) {
-    for (const name of readdirSync(dir)) {
-      const p = join(dir, name);
-      if (statSync(p).isDirectory()) walk(p);
-      else if (name === 'page.tsx' && !p.endsWith('/wimoor/page.tsx')) {
-        const txt = readFileSync(p, 'utf8');
-        // 两种通用工作台：主数据 CRUD（MasterDataWorkbench）与亚马逊真实数据只读（AmazonDatasetWorkbench）
-        const usesSharedWorkbench = txt.includes('MasterDataWorkbench') || txt.includes('AmazonDatasetWorkbench');
-        if (usesSharedWorkbench) {
-          assert.match(txt, /'use client'/, `${p} 缺少 use client`);
-          assert.match(txt, /源组件|源 Vue|WIMOOR/, `${p} 缺少源组件注释`);
-          checked++;
-        }
-      }
-    }
-  }
-  walk(root);
-  assert.ok(checked >= 90, `复用通用工作台的页面过少：${checked}`);
-});
+// WIMOOR 门户页已从前台移除，原「迁移完整性：128 页面存在」「所有页面复用工作台」
+// 两项断言针对已删除的 src/app/(erp)/wimoor/ 页面目录，随门户下线而移除。
+// 数据层/服务层/API/工作台组件/契约等仍保留，其架构红线断言继续有效。
